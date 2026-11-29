@@ -114,6 +114,18 @@
       "enabled": false
     },
     {
+      "description": "Only offer a PyPI release that still installs on Python 3.11, the oldest interpreter this package supports (requires-python in pyproject.toml). constraintsFiltering strict checks each release's requires-python against this value, so rangeStrategy bump can never raise a dependency floor to a release that drops 3.11. The poetry manager, which reads pyproject.toml here, takes no constraint from requires-python, so it is set explicitly. It must stay a single version equal to that floor: pep440 versioning cannot compare one range with another, so a range here would filter out nearly every release. The docs extra is left out because it is built on Read the Docs with the latest Python 3, and its Sphinx range already needs 3.12.",
+      "matchDatasources": [
+        "pypi"
+      ],
+      "matchJsonata": [
+        "$not(managerData.depGroup = 'docs')"
+      ],
+      "constraints": {
+        "python": "3.11"
+      }
+    },
+    {
       "description": "Disable runtime version updates from mise",
       "matchManagers": [
         "mise"
