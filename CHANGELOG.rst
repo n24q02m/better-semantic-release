@@ -4,6 +4,27 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.15.0:
+
+v1.15.0 (2026-12-01)
+====================
+
+🪲 Bug Fixes
+------------
+
+* Keep Renovate from raising a dependency floor past Python 3.11 (`PR#329`_, `7aa515f`_)
+
+* Keep Renovate off the Python support floor (`PR#328`_, `375ec87`_)
+
+* Stop Renovate from updating the python constraint in renovate.json (`c47bc14`_)
+
+.. _375ec87: https://github.com/n24q02m/better-semantic-release/commit/375ec8765e1aafa1fc1f03f756127be52c9c57c0
+.. _7aa515f: https://github.com/n24q02m/better-semantic-release/commit/7aa515f5d50b70a5c6dd684498079015dc762874
+.. _c47bc14: https://github.com/n24q02m/better-semantic-release/commit/c47bc14d0100de23841e7075ae330169b1b325bc
+.. _PR#328: https://github.com/n24q02m/better-semantic-release/pull/328
+.. _PR#329: https://github.com/n24q02m/better-semantic-release/pull/329
+
+
 .. _changelog-v1.15.0-beta.1:
 
 v1.15.0-beta.1 (2026-11-28)
