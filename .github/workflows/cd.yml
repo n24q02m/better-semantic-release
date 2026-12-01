@@ -472,7 +472,7 @@ jobs:
           test -s candidate/publisher-image-candidate.json
 
       - name: Install cosign for registry signing
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Resolve signed registry chain head
         env:
@@ -954,7 +954,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install cosign for registry verification
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Fresh-load live registry and select refresh route
         id: inspect

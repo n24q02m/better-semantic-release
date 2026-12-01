@@ -56,7 +56,7 @@ repository = "https://github.com/n24q02m/better-semantic-release.git"
 [project.optional-dependencies]
 build = [
   "build ~=1.6",
-  "tomlkit ~=0.15.2",
+  "tomlkit ~=0.15.3",
 ]
 docs = [
   "Sphinx ~=9.2",
