@@ -126,6 +126,16 @@
       }
     },
     {
+      "description": "The renovate-config manager reads every tool constraint in this file as a dependency and offers to raise it to the latest release, which for the python constraint above would undo the 3.11 floor. A constraint here is a deliberate support floor, not a version to track, so it is never updated.",
+      "matchManagers": [
+        "renovate-config"
+      ],
+      "matchDepTypes": [
+        "tool-constraint"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Disable runtime version updates from mise",
       "matchManagers": [
         "mise"
