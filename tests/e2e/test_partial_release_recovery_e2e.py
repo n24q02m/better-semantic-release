@@ -56,7 +56,18 @@ class _FakeProvider:
         return self.tag_objects[sha]
 
     def get_release_by_tag(self, _repository: str, tag: str) -> dict[str, Any] | None:
-        return self.releases.get(tag)
+        release = self.releases.get(tag)
+        if release is not None and release.get("draft") is True:
+            return None
+        return release
+
+    def list_releases(
+        self, _repository: str, *, page: int, per_page: int
+    ) -> list[dict[str, Any]]:
+        del per_page
+        if page > 1:
+            return []
+        return list(self.releases.values())
 
     def create_release(
         self, _repository: str, payload: dict[str, Any]
@@ -76,6 +87,14 @@ class _FakeProvider:
         }
         self.releases[tag] = release
         self.assets.setdefault(tag, [])
+        return release
+
+    def update_release(
+        self, _repository: str, release_id: int, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        tag = next(tag for tag, rel in self.releases.items() if rel["id"] == release_id)
+        release = self.releases[tag]
+        release.update(payload)
         return release
 
     def list_release_assets(

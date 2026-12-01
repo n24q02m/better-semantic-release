@@ -227,8 +227,16 @@ class GithubProvider(Protocol):
         self, repository: str, tag: str
     ) -> Mapping[str, Any] | None: ...
 
+    def list_releases(
+        self, repository: str, *, page: int, per_page: int
+    ) -> Sequence[Mapping[str, Any]]: ...
+
     def create_release(
         self, repository: str, payload: Mapping[str, Any]
+    ) -> Mapping[str, Any]: ...
+
+    def update_release(
+        self, repository: str, release_id: int, payload: Mapping[str, Any]
     ) -> Mapping[str, Any]: ...
 
     def list_release_assets(
@@ -922,10 +930,15 @@ def _release_url(value: Mapping[str, Any]) -> str:
 
 
 def _release_matches(
-    value: Mapping[str, Any], manifest: ReleaseManifest, body: str
+    value: Mapping[str, Any],
+    manifest: ReleaseManifest,
+    body: str,
+    *,
+    expected_draft: bool | None = None,
 ) -> bool:
     release = manifest.release
-    # GitHub accepts make_latest on create but does not return it in the
+    draft_flag = release.draft if expected_draft is None else expected_draft
+    # GitHub accepts make_latest on create/update but does not return it in the
     # release object. The dedicated /releases/latest read below is the
     # authoritative proof of the explicit boolean policy.
     return (
@@ -933,17 +946,21 @@ def _release_matches(
         and value.get("name") == release.name
         and value.get("body") == body
         and type(value.get("draft")) is bool
-        and value.get("draft") is release.draft
+        and value.get("draft") is draft_flag
         and type(value.get("prerelease")) is bool
         and value.get("prerelease") is release.prerelease
     )
 
 
 def _assert_release(
-    value: Any, manifest: ReleaseManifest, body: str
+    value: Any,
+    manifest: ReleaseManifest,
+    body: str,
+    *,
+    expected_draft: bool | None = None,
 ) -> tuple[int, str]:
     release = _mapping(value, "release response")
-    if not _release_matches(release, manifest, body):
+    if not _release_matches(release, manifest, body, expected_draft=expected_draft):
         raise ProviderError("release metadata")
     return _release_id(release), _release_url(release)
 
@@ -1036,19 +1053,57 @@ def _latest_policy(
         raise ProviderError("latest policy")
 
 
+def _find_draft_release(
+    provider: GithubProvider,
+    repository: str,
+    tag: str,
+    limits: PublishLimits,
+) -> Mapping[str, Any] | None:
+    matched: Mapping[str, Any] | None = None
+    for page in range(1, limits.max_pages + 1):
+        page_value = _invoke(
+            provider,
+            "list releases",
+            "list_releases",
+            repository,
+            page=page,
+            per_page=limits.asset_page_size,
+        )
+        if isinstance(page_value, (str, bytes, bytearray)) or not isinstance(
+            page_value, Sequence
+        ):
+            raise ProviderError("release page")
+        page_items = list(page_value)
+        for item in page_items:
+            release = _mapping(item, "release response")
+            if release.get("tag_name") == tag and release.get("draft") is True:
+                if matched is not None:
+                    raise ProviderError("duplicate release")
+                matched = release
+        if len(page_items) < limits.asset_page_size:
+            return matched
+    raise ProviderError("release pagination")
+
+
 def _create_release(
     provider: GithubProvider,
     repository: str,
     manifest: ReleaseManifest,
     body: str,
+    *,
+    stage_as_draft: bool = False,
+    limits: PublishLimits | None = None,
 ) -> tuple[Mapping[str, Any], bool]:
+    bounds = limits or PublishLimits()
+    draft = True if stage_as_draft else manifest.release.draft
+    make_latest = False if stage_as_draft else manifest.release.make_latest
     payload = {
         "tag_name": manifest.tag,
         "name": manifest.release.name,
         "body": body,
-        "draft": manifest.release.draft,
+        "draft": draft,
         "prerelease": manifest.release.prerelease,
-        "make_latest": "true" if manifest.release.make_latest else "false",
+        "make_latest": "true" if make_latest else "false",
     }
     try:
         created = _invoke(
@@ -1064,18 +1119,71 @@ def _create_release(
             raise
     else:
         try:
-            _assert_release(created, manifest, body)
+            _assert_release(created, manifest, body, expected_draft=draft)
         except ProviderError:
             pass
         else:
             return _mapping(created, "release response"), True
-    readback = _invoke(
-        provider, "release readback", "get_release_by_tag", repository, manifest.tag
-    )
+    if draft:
+        readback = _find_draft_release(provider, repository, manifest.tag, bounds)
+    else:
+        readback = _invoke(
+            provider, "release readback", "get_release_by_tag", repository, manifest.tag
+        )
     if readback is None:
         raise AmbiguousProviderError("create release readback")
-    _assert_release(readback, manifest, body)
+    _assert_release(readback, manifest, body, expected_draft=draft)
     return _mapping(readback, "release response"), True
+
+
+def _publish_draft_release(
+    provider: GithubProvider,
+    repository: str,
+    release_id: int,
+    manifest: ReleaseManifest,
+    body: str,
+) -> Mapping[str, Any]:
+    payload = {
+        "draft": False,
+        "prerelease": manifest.release.prerelease,
+        "make_latest": "true" if manifest.release.make_latest else "false",
+    }
+    try:
+        updated = _invoke(
+            provider,
+            "publish release",
+            "update_release",
+            repository,
+            release_id,
+            payload,
+            ambiguous_write=True,
+        )
+    except PublisherError as exc:
+        if not _is_ambiguous(exc):
+            raise
+    else:
+        try:
+            updated_id, _ = _assert_release(
+                updated, manifest, body, expected_draft=False
+            )
+        except ProviderError:
+            pass
+        else:
+            if updated_id == release_id:
+                return _mapping(updated, "release response")
+    readback = _invoke(
+        provider,
+        "publish release readback",
+        "get_release_by_tag",
+        repository,
+        manifest.tag,
+    )
+    if readback is None:
+        raise AmbiguousProviderError("publish release readback")
+    readback_id, _ = _assert_release(readback, manifest, body, expected_draft=False)
+    if readback_id != release_id:
+        raise ProviderError("release identity")
+    return _mapping(readback, "release response")
 
 
 def _upload_one(
@@ -1178,7 +1286,8 @@ def _ensure_release(
     provider: GithubProvider,
     manifest: ReleaseManifest,
     body: str,
-) -> tuple[Mapping[str, Any], bool]:
+    limits: PublishLimits,
+) -> tuple[Mapping[str, Any], bool, bool]:
     existing = _invoke(
         provider,
         "release read",
@@ -1187,8 +1296,23 @@ def _ensure_release(
         manifest.tag,
     )
     if existing is not None:
-        return _mapping(existing, "release response"), False
-    return _create_release(provider, manifest.repository, manifest, body)
+        return _mapping(existing, "release response"), False, False
+    # Create a draft first when uploading assets to a non-draft release so
+    # GitHub Immutable Releases do not lock the release before uploads finish.
+    stage_as_draft = (not manifest.release.draft) and bool(manifest.assets)
+    if stage_as_draft or manifest.release.draft:
+        draft = _find_draft_release(provider, manifest.repository, manifest.tag, limits)
+        if draft is not None:
+            return draft, False, stage_as_draft
+    created, was_created = _create_release(
+        provider,
+        manifest.repository,
+        manifest,
+        body,
+        stage_as_draft=stage_as_draft,
+        limits=limits,
+    )
+    return created, was_created, stage_as_draft
 
 
 def _upload_missing_assets(
@@ -1225,13 +1349,18 @@ def _verify_final_state(
     limits: PublishLimits,
 ) -> tuple[int, str]:
     _verify_tag(provider, manifest, limits)
-    final_release_value = _invoke(
-        provider,
-        "release post-read",
-        "get_release_by_tag",
-        manifest.repository,
-        manifest.tag,
-    )
+    if manifest.release.draft:
+        final_release_value = _find_draft_release(
+            provider, manifest.repository, manifest.tag, limits
+        )
+    else:
+        final_release_value = _invoke(
+            provider,
+            "release post-read",
+            "get_release_by_tag",
+            manifest.repository,
+            manifest.tag,
+        )
     if final_release_value is None:
         raise ProviderError("release post-read")
     final_release = _mapping(final_release_value, "release post-read")
@@ -1257,9 +1386,13 @@ def reconcile(
     manifest = prepared.manifest
     body = _read_body(prepared)
     _verify_tag(provider, manifest, bounds)
-    existing, created = _ensure_release(provider, manifest, body)
-    release_id, release_url = _assert_release(existing, manifest, body)
-    _latest_policy(provider, manifest.repository, manifest)
+    existing, created, staging_draft = _ensure_release(provider, manifest, body, bounds)
+    expected_draft = True if staging_draft else manifest.release.draft
+    release_id, _release_url = _assert_release(
+        existing, manifest, body, expected_draft=expected_draft
+    )
+    if not staging_draft or not manifest.release.make_latest:
+        _latest_policy(provider, manifest.repository, manifest)
     current = _read_assets(provider, manifest.repository, release_id, bounds)
     _assert_asset_set(current, manifest.assets)
     reused_count = len(current)
@@ -1271,6 +1404,14 @@ def reconcile(
         current,
         bounds,
     )
+    if staging_draft:
+        _publish_draft_release(
+            provider,
+            manifest.repository,
+            release_id,
+            manifest,
+            body,
+        )
     # Complete post-read: tag, exact release metadata/id, every paginated asset,
     # and the explicit latest policy are all checked again after writes.
     final_id, final_url = _verify_final_state(
@@ -1732,6 +1873,21 @@ class HttpGithubProvider:
         )
         return cast(Mapping[str, Any] | None, value)
 
+    def list_releases(
+        self, repository: str, *, page: int, per_page: int
+    ) -> Sequence[Mapping[str, Any]]:
+        if page <= 0 or per_page <= 0:
+            raise ProviderError("release pagination")
+        path = (
+            self._repo_path(repository) + f"/releases?page={page}&per_page={per_page}"
+        )
+        value = self._request("list releases", "GET", path, expected_status={200})
+        if isinstance(value, (str, bytes, bytearray)) or not isinstance(
+            value, Sequence
+        ):
+            raise ProviderError("release page")
+        return cast(Sequence[Mapping[str, Any]], value)
+
     def create_release(
         self, repository: str, payload: Mapping[str, Any]
     ) -> Mapping[str, Any]:
@@ -1743,6 +1899,21 @@ class HttpGithubProvider:
             body=_canonical_json(dict(payload)),
             content_type="application/json",
             expected_status={201},
+            ambiguous_write=True,
+        )
+        return cast(Mapping[str, Any], value)
+
+    def update_release(
+        self, repository: str, release_id: int, payload: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        path = self._repo_path(repository) + f"/releases/{release_id}"
+        value = self._request(
+            "publish release",
+            "PATCH",
+            path,
+            body=_canonical_json(dict(payload)),
+            content_type="application/json",
+            expected_status={200},
             ambiguous_write=True,
         )
         return cast(Mapping[str, Any], value)
