@@ -4,6 +4,27 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.16.0-beta.1:
+
+v1.16.0-beta.1 (2026-12-02)
+===========================
+
+✨ Features
+-----------
+
+* Harden CI/CD workflows for CICD-2026 supply-chain controls and immutable releases (`PR#333`_,
+  `19e65a3`_)
+
+🪲 Bug Fixes
+------------
+
+* Pin verified G1 publisher image digest (`409daf6`_)
+
+.. _19e65a3: https://github.com/n24q02m/better-semantic-release/commit/19e65a3bf8c0928f211f7300c2b3a793ca33bc5c
+.. _409daf6: https://github.com/n24q02m/better-semantic-release/commit/409daf67ca5c790aedb483d398c020be6029b5d8
+.. _PR#333: https://github.com/n24q02m/better-semantic-release/pull/333
+
+
 .. _changelog-v1.15.1-beta.1:
 
 v1.15.1-beta.1 (2026-12-02)
