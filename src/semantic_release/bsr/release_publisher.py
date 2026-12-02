@@ -1060,6 +1060,10 @@ def _find_draft_release(
     limits: PublishLimits,
 ) -> Mapping[str, Any] | None:
     matched: Mapping[str, Any] | None = None
+    # Each release entry embeds its full asset list, so cap per_page well below
+    # max_response_bytes. GitHub returns drafts before published releases, so
+    # pagination stops once a published release appears on a page.
+    per_page = min(limits.asset_page_size, 10)
     for page in range(1, limits.max_pages + 1):
         page_value = _invoke(
             provider,
@@ -1067,20 +1071,24 @@ def _find_draft_release(
             "list_releases",
             repository,
             page=page,
-            per_page=limits.asset_page_size,
+            per_page=per_page,
         )
         if isinstance(page_value, (str, bytes, bytearray)) or not isinstance(
             page_value, Sequence
         ):
             raise ProviderError("release page")
         page_items = list(page_value)
+        saw_published = False
         for item in page_items:
             release = _mapping(item, "release response")
-            if release.get("tag_name") == tag and release.get("draft") is True:
-                if matched is not None:
-                    raise ProviderError("duplicate release")
-                matched = release
-        if len(page_items) < limits.asset_page_size:
+            if release.get("draft") is True:
+                if release.get("tag_name") == tag:
+                    if matched is not None:
+                        raise ProviderError("duplicate release")
+                    matched = release
+            else:
+                saw_published = True
+        if len(page_items) < per_page or saw_published:
             return matched
     raise ProviderError("release pagination")
 
