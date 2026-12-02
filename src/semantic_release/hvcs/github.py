@@ -210,6 +210,7 @@ class Github(RemoteHvcsBase):
         prerelease: bool = False,
         assets: list[str] | None = None,
         noop: bool = False,
+        draft: bool = False,
     ) -> int:
         """
         Create a new release
@@ -223,6 +224,10 @@ class Github(RemoteHvcsBase):
         :param prerelease: Whether or not this release should be created as a prerelease
 
         :param assets: a list of artifacts to upload to the release
+
+        :param noop: Whether or not to skip mutating GitHub state
+
+        :param draft: Whether to leave the created release unpublished as a draft
 
         :return: the ID of the release
         """
@@ -256,13 +261,14 @@ class Github(RemoteHvcsBase):
         # BSR-PATCH: create a draft release first when assets will be uploaded so
         # GitHub Immutable Releases do not lock the tag before asset upload completes.
         has_assets = bool(assets)
+        create_as_draft = draft or has_assets
         response = self.session.post(
             releases_endpoint,
             json={
                 "tag_name": tag,
                 "name": tag,
                 "body": release_notes,
-                "draft": has_assets,
+                "draft": create_as_draft,
                 "prerelease": prerelease,
             },
         )
@@ -291,7 +297,7 @@ class Github(RemoteHvcsBase):
                 )
 
         if len(errors) < 1:
-            if has_assets:
+            if has_assets and not draft:
                 publish_response = self.session.patch(
                     f"{releases_endpoint}/{release_id}",
                     json={"draft": False},
