@@ -4,6 +4,23 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.15.1-beta.1:
+
+v1.15.1-beta.1 (2026-12-02)
+===========================
+
+🪲 Bug Fixes
+------------
+
+* Stage non-draft releases as draft before uploading assets (`0c4b6d3`_)
+
+* **deps**: Update non-major dependencies (`PR#331`_, `ddfc696`_)
+
+.. _0c4b6d3: https://github.com/n24q02m/better-semantic-release/commit/0c4b6d323e416e354bb62d887f20b5da58680974
+.. _ddfc696: https://github.com/n24q02m/better-semantic-release/commit/ddfc696baa0f9da6b0f041213b0df90256b39159
+.. _PR#331: https://github.com/n24q02m/better-semantic-release/pull/331
+
+
 .. _changelog-v1.15.0:
 
 v1.15.0 (2026-12-01)
