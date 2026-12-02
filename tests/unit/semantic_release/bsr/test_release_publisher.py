@@ -2834,7 +2834,7 @@ def test_main_publishes_through_github_rest_boundary(
     expected_requests = [
         *tag_reads,
         ("GET", f"{_API}/releases/tags/v1.0.0"),
-        ("GET", f"{_API}/releases?page=1&per_page=100"),
+        ("GET", f"{_API}/releases?page=1&per_page=10"),
         ("POST", f"{_API}/releases"),
         *([] if make_latest else [("GET", f"{_API}/releases/latest")]),
         ("GET", asset_list),
@@ -3084,13 +3084,38 @@ def test_release_listing_beyond_page_bound_fails_closed(
     manifest = _write_manifest(tmp_path)
     provider = FakeProvider()
     provider.page_size = 1
-    provider.extra_releases.append({"tag_name": "v0.9.0", "draft": False})
+    provider.extra_releases.append({"tag_name": "v0.9.0", "draft": True})
 
     error = _publish_error(
         manifest, provider, limits=PublishLimits(max_pages=1, asset_page_size=1)
     )
 
     assert error.code == "release pagination"
+
+
+def test_release_listing_stops_once_published_release_appears(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    provider = FakeProvider()
+    provider.page_size = 1
+    provider.extra_releases.extend(
+        [
+            {"tag_name": "v0.9.0", "draft": False},
+            {"tag_name": "v0.8.0", "draft": False},
+        ]
+    )
+
+    result = publish_manifest(
+        manifest,
+        workspace=tmp_path,
+        provider=provider,
+        repository=REPOSITORY,
+        limits=PublishLimits(max_pages=1, asset_page_size=1),
+    )
+
+    assert result["created"] is True
+    assert _call_names(provider).count("list_releases") == 1
 
 
 def test_ambiguous_publish_draft_converges_via_single_readback(
