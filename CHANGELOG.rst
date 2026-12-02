@@ -4,6 +4,26 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.16.0-beta.2:
+
+v1.16.0-beta.2 (2026-12-02)
+===========================
+
+🪲 Bug Fixes
+------------
+
+* Cap draft release listing page size and stop at published releases (`00c52e8`_)
+
+* Pin verified G1 publisher digest for bounded release listing (`57bd6dc`_)
+
+* Stage nested beta refresh as draft for immutable G1 releases (`PR#337`_, `2e6675b`_)
+
+.. _00c52e8: https://github.com/n24q02m/better-semantic-release/commit/00c52e8b925efc626adfec43d619a8f776183e51
+.. _2e6675b: https://github.com/n24q02m/better-semantic-release/commit/2e6675b1085c46c0a4d54105df4fcb30dd4050c9
+.. _57bd6dc: https://github.com/n24q02m/better-semantic-release/commit/57bd6dc6c79e88be36e4c569401c5aea21ee1e40
+.. _PR#337: https://github.com/n24q02m/better-semantic-release/pull/337
+
+
 .. _changelog-v1.16.0-beta.1:
 
 v1.16.0-beta.1 (2026-12-02)
