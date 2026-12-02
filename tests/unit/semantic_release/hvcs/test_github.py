@@ -1400,3 +1400,43 @@ def test_create_release_with_assets_keeps_draft_when_upload_fails(
     assert len(m.request_history) == 1
     assert m.request_history[0].method == "POST"
     assert m.request_history[0].json()["draft"] is True
+
+
+@pytest.mark.parametrize("assets", (None, ["dist/app-1.0.0.whl"]))
+def test_create_release_keeps_draft_when_draft_true(
+    default_gh_client: Github,
+    assets: list[str] | None,
+):
+    tag = "v1.0.0-beta.1"
+    release_id = 43
+    releases_url = "{api_url}/repos/{owner}/{repo_name}/releases".format(
+        api_url=default_gh_client.api_url,
+        owner=default_gh_client.owner,
+        repo_name=default_gh_client.repo_name,
+    )
+
+    with requests_mock.Mocker(
+        session=default_gh_client.session
+    ) as m, mock.patch.object(
+        default_gh_client,
+        default_gh_client.upload_release_asset.__name__,
+        return_value=True,
+    ) as mock_upload:
+        m.register_uri("POST", releases_url, json={"id": release_id}, status_code=201)
+
+        result = default_gh_client.create_release(
+            tag,
+            RELEASE_NOTES,
+            prerelease=True,
+            assets=assets,
+            draft=True,
+        )
+
+    assert result == release_id
+    if assets:
+        mock_upload.assert_called_once_with(release_id, "dist/app-1.0.0.whl")
+    else:
+        mock_upload.assert_not_called()
+    assert len(m.request_history) == 1
+    assert m.request_history[0].method == "POST"
+    assert m.request_history[0].json()["draft"] is True

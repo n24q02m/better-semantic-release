@@ -416,3 +416,36 @@ def test_pinned_non_root_image_runtime() -> None:
     )
     assert "PYTHONPATH" not in content
     assert "pip install" not in content
+
+
+def test_nested_refresh_stages_draft_release_for_immutable_g1() -> None:
+    document = _load_workflow()
+    release_steps = document["jobs"]["release"]["steps"]
+    create_step = next(
+        step
+        for step in release_steps
+        if step.get("name")
+        == "Create draft GitHub release, attach distributions, and publish"
+    )
+    assert (
+        create_step["env"]["PUBLISH_AS_DRAFT"]
+        == "${{ inputs.release_type == 'beta' && inputs.parent_run_id != '' }}"
+    )
+    assert 'draft=os.environ["PUBLISH_AS_DRAFT"]' in create_step["run"]
+
+    registry_steps = document["jobs"]["registry-g1"]["steps"]
+    record_step = next(
+        step
+        for step in registry_steps
+        if step.get("name") == "Download release assets and build canonical G1 record"
+    )
+    assert "releases?per_page=20" in record_step["run"]
+    assert '"release_url": canonical_url' in record_step["run"]
+
+    refresh_steps = document["jobs"]["refresh"]["steps"]
+    tag_step = next(
+        step
+        for step in refresh_steps
+        if step.get("name") == "Resolve release tag at current main"
+    )
+    assert "tags?per_page=20" in tag_step["run"]

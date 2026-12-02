@@ -141,9 +141,10 @@ jobs:
           vcs_release: "false"
 
       # Draft-first release creation -> attach built dist/* assets -> publish
-      # (PATCH draft=false). Dogfoods our own patched Github.create_release() in
-      # the isolated venv built by `uses: ./` so GitHub Immutable Releases seals
-      # the tag only after every wheel and sdist is attached.
+      # (PATCH draft=false, or leave as draft when nested refresh will finalize
+      # after attaching signed G1 registry assets). Dogfoods our own patched
+      # Github.create_release() in the isolated venv built by `uses: ./` so GitHub
+      # Immutable Releases seals the tag only after all expected assets are attached.
       - name: Create draft GitHub release, attach distributions, and publish
         if: steps.release.outputs.released == 'true'
         env:
@@ -151,6 +152,7 @@ jobs:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           RELEASE_NOTES: ${{ steps.release.outputs.release_notes }}
           IS_PRERELEASE: ${{ steps.release.outputs.is_prerelease }}
+          PUBLISH_AS_DRAFT: ${{ inputs.release_type == 'beta' && inputs.parent_run_id != '' }}
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/bsr-venv/bin/python" - <<'PY'
@@ -177,6 +179,7 @@ jobs:
               release_notes=os.environ["RELEASE_NOTES"],
               prerelease=os.environ["IS_PRERELEASE"].strip().lower() == "true",
               assets=assets,
+              draft=os.environ["PUBLISH_AS_DRAFT"].strip().lower() == "true",
           )
           PY
 
@@ -543,7 +546,30 @@ jobs:
           REGISTRY_TAG: ${{ inputs.registry_tag }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$REGISTRY_TAG" > release.json
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$REGISTRY_TAG" > release.json 2>/dev/null; then
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" > releases.json
+            python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          tag = os.environ["REGISTRY_TAG"]
+          releases = json.loads(Path("releases.json").read_text(encoding="utf-8"))
+          matches = [
+              item
+              for item in releases
+              if isinstance(item, dict)
+              and item.get("draft") is True
+              and item.get("prerelease") is True
+              and item.get("tag_name") == tag
+          ]
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"expected 1 draft prerelease for {tag}, got {len(matches)}"
+              )
+          Path("release.json").write_text(json.dumps(matches[0]), encoding="utf-8")
+          PY
+          fi
           mkdir release-assets
           while IFS=$'\t' read -r asset_id asset_name; do
             case "$asset_id" in
@@ -651,16 +677,21 @@ jobs:
               raise SystemExit("publisher action digest mismatch")
 
           release = json.loads(Path("release.json").read_text(encoding="utf-8"))
+          canonical_url = f"https://github.com/{repository}/releases/tag/{tag}"
           if (
               release["tag_name"] != tag
-              or release["draft"] is not False
+              or type(release["draft"]) is not bool
               or release["prerelease"] is not True
-              or release["html_url"]
-              != f"https://github.com/{repository}/releases/tag/{tag}"
           ):
               raise SystemExit("beta release tuple mismatch")
+          if release["draft"] is False:
+              if release["html_url"] != canonical_url:
+                  raise SystemExit("beta release tuple mismatch")
+              timestamp = release["published_at"]
+          else:
+              timestamp = release["created_at"]
           issued_at = datetime.datetime.strptime(
-              release["published_at"], "%Y-%m-%dT%H:%M:%SZ"
+              timestamp, "%Y-%m-%dT%H:%M:%SZ"
           ).replace(tzinfo=datetime.timezone.utc)
           expires_at = issued_at + datetime.timedelta(days=30)
 
@@ -704,7 +735,7 @@ jobs:
                   "repository": repository,
                   "tag": tag,
                   "target_sha": head,
-                  "release_url": release["html_url"],
+                  "release_url": canonical_url,
                   "registry_asset": "bsr-action-registry.json",
                   "signature_asset": "bsr-action-registry.sigstore.json",
                   "image_ref": candidate["repo_digest"],
@@ -1294,8 +1325,15 @@ jobs:
                   raise SystemExit("release commit changed non-version package metadata")
           PY
             fi
-            for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 20 \
-              --json tagName,isPrerelease --jq '.[] | select(.isPrerelease) | .tagName'); do
+            candidates="$(
+              {
+                gh release list --repo "$GITHUB_REPOSITORY" --limit 20 \
+                  --json tagName,isPrerelease --jq '.[] | select(.isPrerelease) | .tagName'
+                gh api "repos/$GITHUB_REPOSITORY/tags?per_page=20" \
+                  --jq '.[] | select(.name | contains("-beta.")) | .name'
+              } | awk '!seen[$0]++'
+            )"
+            for tag in $candidates; do
               tag_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>/dev/null || true)"
               tag_sha="$(jq -r '.object.sha // empty' <<< "$tag_ref")"
               if [ "$(jq -r '.object.type // empty' <<< "$tag_ref")" = "tag" ]; then
