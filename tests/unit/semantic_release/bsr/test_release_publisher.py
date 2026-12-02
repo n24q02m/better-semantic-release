@@ -3111,7 +3111,7 @@ def test_release_listing_stops_once_published_release_appears(
         workspace=tmp_path,
         provider=provider,
         repository=REPOSITORY,
-        limits=PublishLimits(max_pages=1, asset_page_size=1),
+        limits=PublishLimits(max_pages=2, asset_page_size=1),
     )
 
     assert result["created"] is True
