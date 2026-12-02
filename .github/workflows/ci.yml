@@ -22,8 +22,7 @@ on:
         type: string
         default: ""
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -36,12 +35,17 @@ jobs:
     name: Verify README registry metadata
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+          disable-telemetry: true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
@@ -63,9 +67,16 @@ jobs:
       # The Codecov upload authenticates with this job's OIDC token.
       id-token: write
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
@@ -75,8 +86,13 @@ jobs:
       - name: Verify Python LTS row
         run: uv run --no-sync python -c "import sys; assert f'{sys.version_info.major}.{sys.version_info.minor}' == '${{ matrix.python-version }}', sys.version"
 
+      - name: Set up Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall
+
       - name: Install project + test + mypy + dev (ruff) deps
-        run: uv pip install -e ".[test,mypy,dev]"
+        run: sfw uv pip install -e ".[test,mypy,dev]"
 
       - name: Verify upstream ownership manifest
         run: uv run --no-sync python scripts/check_upstream_ownership.py --check
@@ -124,19 +140,30 @@ jobs:
     # slower here because the full suite spawns git constantly and process
     # creation is expensive on it, so this is a stop-a-hang bound.
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Create venv (Python 3.15)
         run: uv venv --python 3.15
 
+      - name: Set up Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall
+
       # [test] only -- the same set tox declares for its test environment.
+      # shell: bash is required on windows-latest because sfw silently exits 0
+      # without running its inner command under pwsh.
       - name: Install project + test deps
-        run: uv pip install -e ".[test]"
+        shell: bash
+        run: sfw uv pip install -e ".[test]"
 
       - name: Pytest (full default suite on Windows)
         run: uv run --no-sync pytest -q
@@ -154,6 +181,8 @@ jobs:
     name: test e2e (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -168,14 +197,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Create venv (Python 3.15)
         run: uv venv --python 3.15
 
+      - name: Set up Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall
+
       - name: Install project + test deps
-        run: uv pip install -e ".[test]"
+        shell: bash
+        run: sfw uv pip install -e ".[test]"
 
       - name: Pytest (end-to-end suite)
         run: uv run --no-sync pytest -q -nauto -m e2e ${{ matrix.pytest-args }}
@@ -184,10 +220,19 @@ jobs:
     name: composite action installs + runs forked source (linux)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check out the real branch (semantic-release can't match release groups on detached HEAD)
         env:
@@ -248,6 +293,8 @@ jobs:
     name: composite action installs the uv required by its directory (${{ matrix.case }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -267,6 +314,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check out the real branch (semantic-release can't match release groups on detached HEAD)
         shell: bash
@@ -360,7 +408,14 @@ jobs:
       contents: read
       pull-requests: write # comment-summary-in-pr
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
@@ -371,6 +426,73 @@ jobs:
         # the deliverable here.
         continue-on-error: true
 
+  osv-scan:
+    name: OSV Dependency Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan dependencies with OSV-Scanner
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        with:
+          scan-args: |-
+            --recursive
+            ./
+
+  scorecard:
+    name: OpenSSF Scorecard
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Keep publish_results: false inside two-file ci.yml because api.scorecard.dev
+      # rejects workflows carrying top-level env:, other id-token: write jobs (Codecov),
+      # or ARM runners; SARIF upload to Code Scanning + artifact preserve all checks.
+      - name: Run OpenSSF Scorecard
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: false
+
+      - name: Upload Scorecard SARIF
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 5
+
+      - name: Upload Scorecard to Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: results.sarif
+
   codeql:
     name: CodeQL analyze (python)
     runs-on: ubuntu-latest
@@ -379,8 +501,16 @@ jobs:
       security-events: write
       contents: read
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -397,29 +527,24 @@ jobs:
 
   # ============================================================================
   # main-integrity: detective control for the default branch (scripts/main_integrity.py).
-  # Rendered into ci.yml from templates/fragments/main-integrity-job.yml. It used to
-  # be a third workflow file (main-integrity.yml); the two-file standard (ci.yml +
-  # cd.yml, spec 2026-10-30) keeps it here. It runs only on main:
-  # dispatch CI on main after a merge; `sha` audits one specific commit
-  # instead of the tip. On any other ref the job is skipped.
+  # It lives in ci.yml rather than a workflow file of its own. It runs only on
+  # main, after a merge: by push on a public repo, by dispatch on any repo;
+  # `sha` audits one specific commit instead of the tip. On any other ref the job is
+  # skipped. It runs on the repo-bootstrap glue runner, which harden-runner does not
+  # monitor, so it carries no harden-runner step.
   # ============================================================================
   main-integrity:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
       checks: read
     steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
-          disable-telemetry: true
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: scripts/main_integrity.py
           sparse-checkout-cone-mode: false
       - name: Verify the commit on the branch came from a merged pull request

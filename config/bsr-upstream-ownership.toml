@@ -1691,3 +1691,11 @@ kind = "python-test"
 owner = "bsr-tests"
 reason = "Cover draft-first release creation and draft retention on asset upload failure for GitHub Immutable Releases compatibility."
 gates = ["python-lint", "python-format", "python-test"]
+
+[[ownership]]
+path = ".coderabbit.yaml"
+status = "A"
+kind = "other"
+owner = "repo-maintainers"
+reason = "Canonical CodeRabbit configuration for public repository reviews (CICD-2026)."
+gates = ["other"]

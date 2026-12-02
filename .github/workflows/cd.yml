@@ -78,8 +78,7 @@ env:
   # Release lane: dispatch-only (release_type=beta|stable); push never releases.
   RELEASE_TYPE: ${{ inputs.release_type }}
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   release:
@@ -99,17 +98,25 @@ jobs:
       name: ${{ inputs.release_type == 'beta' && 'beta-publish' || 'stable-publish' }}
 
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
+
       - name: Mint a token from the CI GitHub App
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_KEY }}
+          permission-contents: write
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
           token: ${{ steps.app-token.outputs.token }}
 
       # Before the release step rather than before the publish step: if the
@@ -119,6 +126,10 @@ jobs:
       - name: Verify README registry metadata
         run: python3 scripts/repo-bootstrap/verify_readme_sync.py --repo-root=.
 
+      # vcs_release is disabled here because GitHub Immutable Releases locks any
+      # published release against later asset uploads (HTTP 422). The next step
+      # creates the release as a draft, uploads dist/*, and finalizes draft=false
+      # through better-semantic-release's own Github.create_release() implementation.
       - name: Run better-semantic-release (dogfooding our own action)
         id: release
         uses: ./
@@ -127,24 +138,47 @@ jobs:
           prerelease: ${{ env.RELEASE_TYPE == 'beta' }}
           prerelease_token: beta
           force: ${{ inputs.release_type == 'beta' && inputs.force == 'prerelease' && 'prerelease' || '' }}
+          vcs_release: "false"
 
-      # `semantic-release version` tags and writes the release notes; it does not
-      # attach anything. `upload_to_vcs_release = true` is read by
-      # `semantic-release publish`, which is a separate command and a separate
-      # action -- so without this step the setting was on, the notes linked to
-      # "GitHub Release Assets", and every release from v1.2.3 through v1.3.0
-      # pointed at an empty assets list.
-      #
-      # Upstream's publish-action, not this fork: the fork's reason to exist is
-      # the version-decision guards, and it has nothing to add to an upload. The
-      # venv the install step above builds is handed on by step output rather
-      # than $GITHUB_ENV precisely so it cannot leak into this container.
-      - name: Attach the built distributions to the GitHub release
+      # Draft-first release creation -> attach built dist/* assets -> publish
+      # (PATCH draft=false). Dogfoods our own patched Github.create_release() in
+      # the isolated venv built by `uses: ./` so GitHub Immutable Releases seals
+      # the tag only after every wheel and sdist is attached.
+      - name: Create draft GitHub release, attach distributions, and publish
         if: steps.release.outputs.released == 'true'
-        uses: python-semantic-release/publish-action@99d4062dd393b5a7a62c5fe9ed78fb364b5674f2 # v10.7.0
-        with:
-          github_token: ${{ steps.app-token.outputs.token }}
-          tag: ${{ steps.release.outputs.tag }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_NOTES: ${{ steps.release.outputs.release_notes }}
+          IS_PRERELEASE: ${{ steps.release.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/bsr-venv/bin/python" - <<'PY'
+          from __future__ import annotations
+
+          import glob
+          import os
+
+          from semantic_release.hvcs.github import Github
+
+          assets = sorted(path for path in glob.glob("dist/*") if os.path.isfile(path))
+          if not assets:
+              raise SystemExit(
+                  "No built distributions found in dist/ to attach to the release"
+              )
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          client = Github(
+              remote_url=f"https://github.com/{repo}.git",
+              token=os.environ["GH_TOKEN"],
+          )
+          client.create_release(
+              tag=os.environ["RELEASE_TAG"],
+              release_notes=os.environ["RELEASE_NOTES"],
+              prerelease=os.environ["IS_PRERELEASE"].strip().lower() == "true",
+              assets=assets,
+          )
+          PY
 
       - name: Publish to PyPI (trusted publishing, OIDC)
         if: steps.release.outputs.released == 'true'
@@ -170,10 +204,17 @@ jobs:
       attestations: write
 
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up isolated BuildKit builder
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
@@ -438,10 +479,17 @@ jobs:
       packages: read
 
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
+
       - name: Checkout release-bound source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Download exact release-bound candidate handoff
         env:
@@ -948,10 +996,17 @@ jobs:
       source_sha: ${{ steps.inspect.outputs.source_sha }}
       release_force: ${{ steps.inspect.outputs.release_force }}
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
+
       - name: Checkout release-bound source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install cosign for registry verification
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -1130,6 +1185,12 @@ jobs:
       actions: write
       contents: read
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
+
       - name: Dispatch beta release for publisher source
         id: release_dispatch
         if: needs.inspect.outputs.refresh_mode == 'publisher-change' || needs.inspect.outputs.refresh_mode == 'expiry'
@@ -1435,9 +1496,16 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-telemetry: true
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up upstream remote
         run: |
           git remote add upstream             https://github.com/python-semantic-release/python-semantic-release.git
@@ -1446,8 +1514,13 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.13"
+          enable-cache: false
+      - name: Set up Socket Firewall
+        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        with:
+          mode: firewall
       - name: Install project
-        run: uv sync --frozen
+        run: sfw uv sync --frozen
       - name: Compare against golden
         env:
           UPSTREAM_REF: ${{ inputs.upstream_ref }}
