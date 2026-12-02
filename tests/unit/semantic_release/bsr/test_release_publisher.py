@@ -43,12 +43,15 @@ class FakeProvider:
         }
         self.tag_objects: dict[str, dict[str, Any]] = {}
         self.releases: dict[str, dict[str, Any]] = {}
+        self.extra_releases: list[dict[str, Any]] = []
         self.assets: dict[str, list[dict[str, Any]]] = {}
         self.calls: list[tuple[str, Any]] = []
         self.create_error: BaseException | None = None
+        self.update_error: BaseException | None = None
         self.upload_errors: dict[str, BaseException] = {}
         self.latest: dict[str, Any] | None = None
         self.page_size = 100
+        self.immutable_releases = False
 
     def get_tag_ref(self, _repository: str, tag: str) -> dict[str, Any]:
         self.calls.append(("get_tag_ref", tag))
@@ -60,7 +63,19 @@ class FakeProvider:
 
     def get_release_by_tag(self, _repository: str, tag: str) -> dict[str, Any] | None:
         self.calls.append(("get_release_by_tag", tag))
-        return self.releases.get(tag)
+        release = self.releases.get(tag)
+        if release is not None and release.get("draft") is True:
+            return None
+        return release
+
+    def list_releases(
+        self, _repository: str, *, page: int, per_page: int
+    ) -> list[dict[str, Any]]:
+        del per_page
+        self.calls.append(("list_releases", page))
+        all_releases = [*self.releases.values(), *self.extra_releases]
+        start = (page - 1) * self.page_size
+        return all_releases[start : start + self.page_size]
 
     def create_release(
         self, _repository: str, payload: dict[str, Any]
@@ -73,6 +88,21 @@ class FakeProvider:
         release = _release(payload, release_id=41)
         self.releases[payload["tag_name"]] = release
         self.assets[payload["tag_name"]] = []
+        return release
+
+    def update_release(
+        self, _repository: str, release_id: int, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        self.calls.append(("update_release", payload))
+        if self.update_error is not None:
+            error = self.update_error
+            self.update_error = None
+            raise error
+        tag = next(
+            tag for tag, release in self.releases.items() if release["id"] == release_id
+        )
+        release = self.releases[tag]
+        release.update(payload)
         return release
 
     def list_release_assets(
@@ -105,6 +135,8 @@ class FakeProvider:
         tag = next(
             tag for tag, release in self.releases.items() if release["id"] == release_id
         )
+        if self.immutable_releases and not self.releases[tag].get("draft"):
+            raise ProviderHttpError("upload asset", status=422)
         digest = "sha256:" + hashlib.sha256(data).hexdigest()
         item = {
             "name": name,
@@ -287,10 +319,12 @@ def test_absent_release_is_created_and_missing_asset_uploaded(tmp_path: Path) ->
     assert [call[0] for call in provider.calls] == [
         "get_tag_ref",
         "get_release_by_tag",
+        "list_releases",
         "create_release",
         "get_latest_release",
         "list_release_assets",
         "upload_asset",
+        "update_release",
         "get_tag_ref",
         "get_release_by_tag",
         "list_release_assets",
@@ -314,8 +348,16 @@ def test_create_release_wires_make_latest_as_string(
         manifest, workspace=tmp_path, provider=provider, repository=REPOSITORY
     )
 
-    payload = next(call[1] for call in provider.calls if call[0] == "create_release")
-    assert payload["make_latest"] == wire_value
+    create_payload = next(
+        call[1] for call in provider.calls if call[0] == "create_release"
+    )
+    assert create_payload["draft"] is True
+    assert create_payload["make_latest"] == "false"
+    update_payload = next(
+        call[1] for call in provider.calls if call[0] == "update_release"
+    )
+    assert update_payload["draft"] is False
+    assert update_payload["make_latest"] == wire_value
 
 
 def test_existing_partial_release_resumes_exactly_and_complete_rerun_reuses_assets(
@@ -464,7 +506,8 @@ def test_ambiguous_create_is_resolved_by_one_readback(tmp_path: Path) -> None:
 
     assert result["created"] is True
     assert [call[0] for call in provider.calls].count("create_release") == 1
-    assert [call[0] for call in provider.calls].count("get_release_by_tag") == 3
+    assert [call[0] for call in provider.calls].count("list_releases") == 2
+    assert [call[0] for call in provider.calls].count("get_release_by_tag") == 2
 
 
 class _TrackedResponse:
@@ -1898,8 +1941,9 @@ def test_ambiguous_create_without_readback_release_fails_closed(
     assert _call_names(provider) == [
         "get_tag_ref",
         "get_release_by_tag",
+        "list_releases",
         "create_release",
-        "get_release_by_tag",
+        "list_releases",
     ]
 
 
@@ -1923,6 +1967,7 @@ def test_definitive_create_failure_is_not_read_back(
     assert _call_names(provider) == [
         "get_tag_ref",
         "get_release_by_tag",
+        "list_releases",
         "create_release",
     ]
 
@@ -1948,7 +1993,8 @@ def test_unverifiable_create_response_is_confirmed_by_readback(
     assert result["created"] is True
     assert result["release_id"] == 41
     assert _call_names(provider).count("create_release") == 1
-    assert _call_names(provider).count("get_release_by_tag") == 3
+    assert _call_names(provider).count("list_releases") == 2
+    assert _call_names(provider).count("get_release_by_tag") == 2
 
 
 def test_peel_tag_accepts_flat_ref_and_normalizes_sha() -> None:
@@ -2614,12 +2660,13 @@ def test_github_ssl_context_rejects_unsafe_ca_bundle(
 class _FakeGithubApi:
     """Stateful GitHub REST double installed at the urllib opener boundary."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, immutable_releases: bool = False) -> None:
         self.requests: list[tuple[str, str]] = []
         self.authorizations: set[str | None] = set()
         self.release: dict[str, Any] | None = None
         self.assets: list[dict[str, Any]] = []
         self.latest_tag: str | None = None
+        self.immutable_releases = immutable_releases
 
     def build(self, *_handlers: Any) -> _FakeGithubApi:
         return self
@@ -2635,7 +2682,9 @@ class _FakeGithubApi:
             ("GET", "api.github.com", "/git/ref/tags/v1.0.0"): self._tag_ref,
             ("GET", "api.github.com", "/git/tags/" + "b" * 40): self._tag_object,
             ("GET", "api.github.com", "/releases/tags/v1.0.0"): self._release_by_tag,
+            ("GET", "api.github.com", "/releases"): self._list_releases,
             ("POST", "api.github.com", "/releases"): self._create_release,
+            ("PATCH", "api.github.com", "/releases/41"): self._update_release,
             ("GET", "api.github.com", "/releases/41/assets"): self._list_assets,
             ("POST", "uploads.github.com", "/releases/41/assets"): self._upload_asset,
             ("GET", "api.github.com", "/releases/latest"): self._latest_release,
@@ -2658,16 +2707,25 @@ class _FakeGithubApi:
         )
 
     def _release_by_tag(self, request: Any, _parsed: Any) -> _BytesResponse:
-        if self.release is None:
+        if self.release is None or self.release["draft"] is True:
             raise _not_found(request.full_url)
         return self._json(200, self.release)
+
+    def _list_releases(self, _request: Any, parsed: Any) -> _BytesResponse:
+        query = publisher.urllib.parse.parse_qs(parsed.query)
+        per_page = int(query["per_page"][0])
+        start = (int(query["page"][0]) - 1) * per_page
+        items = [self.release] if self.release is not None else []
+        return self._json(200, items[start : start + per_page])
 
     def _create_release(self, request: Any, _parsed: Any) -> _BytesResponse:
         payload = json.loads(request.data)
         self.release = {
             "id": 41,
             "html_url": (
-                f"https://github.com/{REPOSITORY}/releases/tag/{payload['tag_name']}"
+                f"https://github.com/{REPOSITORY}/releases/tag/untagged-draft"
+                if payload["draft"]
+                else f"https://github.com/{REPOSITORY}/releases/tag/{payload['tag_name']}"
             ),
             "tag_name": payload["tag_name"],
             "name": payload["name"],
@@ -2675,9 +2733,22 @@ class _FakeGithubApi:
             "draft": payload["draft"],
             "prerelease": payload["prerelease"],
         }
-        if payload["make_latest"] == "true":
+        if not payload["draft"] and payload["make_latest"] == "true":
             self.latest_tag = payload["tag_name"]
         return self._json(201, self.release)
+
+    def _update_release(self, request: Any, _parsed: Any) -> _BytesResponse:
+        assert self.release is not None
+        payload = json.loads(request.data)
+        self.release["draft"] = payload["draft"]
+        self.release["prerelease"] = payload["prerelease"]
+        if not payload["draft"]:
+            self.release["html_url"] = (
+                f"https://github.com/{REPOSITORY}/releases/tag/{self.release['tag_name']}"
+            )
+            if payload["make_latest"] == "true":
+                self.latest_tag = self.release["tag_name"]
+        return self._json(200, self.release)
 
     def _list_assets(self, _request: Any, parsed: Any) -> _BytesResponse:
         query = publisher.urllib.parse.parse_qs(parsed.query)
@@ -2686,6 +2757,18 @@ class _FakeGithubApi:
         return self._json(200, self.assets[start : start + per_page])
 
     def _upload_asset(self, request: Any, parsed: Any) -> _BytesResponse:
+        if (
+            self.immutable_releases
+            and self.release is not None
+            and not self.release["draft"]
+        ):
+            raise publisher.urllib.error.HTTPError(
+                request.full_url,
+                422,
+                "Unprocessable Entity",
+                None,
+                io.BytesIO(b'{"message":"Release is immutable"}'),
+            )
         query = publisher.urllib.parse.parse_qs(parsed.query)
         data = request.data
         item = {
@@ -2713,7 +2796,7 @@ def test_main_publishes_through_github_rest_boundary(
     with_output: bool,
 ) -> None:
     _write_manifest(tmp_path, make_latest=make_latest)
-    api = _FakeGithubApi()
+    api = _FakeGithubApi(immutable_releases=True)
     _install_opener(github_env, api)
     github_env.setenv("INPUT_MANIFEST", "manifest.json")
     github_env.setenv("GITHUB_WORKSPACE", str(tmp_path))
@@ -2748,18 +2831,21 @@ def test_main_publishes_through_github_rest_boundary(
         ("GET", f"{_API}/git/ref/tags/v1.0.0"),
         ("GET", f"{_API}/git/tags/{'b' * 40}"),
     ]
-    assert api.requests == [
+    expected_requests = [
         *tag_reads,
         ("GET", f"{_API}/releases/tags/v1.0.0"),
+        ("GET", f"{_API}/releases?page=1&per_page=100"),
         ("POST", f"{_API}/releases"),
-        ("GET", f"{_API}/releases/latest"),
+        *([] if make_latest else [("GET", f"{_API}/releases/latest")]),
         ("GET", asset_list),
         ("POST", f"{_UPLOADS}/releases/41/assets?name=dist.tar.gz"),
+        ("PATCH", f"{_API}/releases/41"),
         *tag_reads,
         ("GET", f"{_API}/releases/tags/v1.0.0"),
         ("GET", asset_list),
         ("GET", f"{_API}/releases/latest"),
     ]
+    assert api.requests == expected_requests
     assert api.authorizations == {"Bearer test-token"}
     assert api.assets[0]["digest"] == "sha256:" + _sha(b"package bytes")
     if with_output:
@@ -2834,3 +2920,265 @@ def test_module_entry_point_exits_with_main_status(
 
     assert exit_info.value.code == 1
     assert capsys.readouterr().err == "publisher manifest input\n"
+
+
+def test_immutable_release_uploads_assets_while_draft_then_publishes(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(
+        tmp_path, assets=[("a.bin", b"a"), ("b.bin", b"b")], make_latest=True
+    )
+    provider = FakeProvider()
+    provider.immutable_releases = True
+    original_update = provider.update_release
+
+    def publish_and_set_latest(
+        repository: str, release_id: int, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        result = original_update(repository, release_id, payload)
+        if not payload["draft"] and payload["make_latest"] == "true":
+            provider.latest = {"tag_name": "v1.0.0"}
+        return result
+
+    provider.update_release = publish_and_set_latest  # type: ignore[method-assign]
+    result = publish_manifest(
+        manifest, workspace=tmp_path, provider=provider, repository=REPOSITORY
+    )
+
+    assert result["created"] is True
+    assert result["uploaded_count"] == 2
+    assert result["reused_count"] == 0
+    assert provider.releases["v1.0.0"]["draft"] is False
+    calls = _call_names(provider)
+    assert calls.index("create_release") < calls.index("upload_asset")
+    assert calls.index("upload_asset") < calls.index("update_release")
+
+
+def test_existing_partial_draft_resumes_and_publishes(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(tmp_path, assets=[("a.bin", b"a"), ("b.bin", b"b")])
+    provider = FakeProvider()
+    provider.immutable_releases = True
+    provider.releases["v1.0.0"] = _release(
+        {
+            "tag_name": "v1.0.0",
+            "name": "v1.0.0",
+            "body": BODY.decode(),
+            "draft": True,
+            "prerelease": False,
+            "make_latest": "false",
+        },
+        release_id=41,
+    )
+    provider.assets["v1.0.0"] = [
+        {
+            "name": "a.bin",
+            "size": 1,
+            "digest": "sha256:" + _sha(b"a"),
+            "content_type": "application/octet-stream",
+        }
+    ]
+
+    result = publish_manifest(
+        manifest, workspace=tmp_path, provider=provider, repository=REPOSITORY
+    )
+
+    assert result["created"] is False
+    assert result["reused_count"] == 1
+    assert result["uploaded_count"] == 1
+    assert provider.releases["v1.0.0"]["draft"] is False
+    assert "create_release" not in _call_names(provider)
+    assert _call_names(provider).count("update_release") == 1
+
+
+def test_manifest_without_assets_creates_published_release_directly(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(tmp_path, assets=[])
+    provider = FakeProvider()
+
+    result = publish_manifest(
+        manifest, workspace=tmp_path, provider=provider, repository=REPOSITORY
+    )
+
+    assert result["created"] is True
+    assert result["uploaded_count"] == 0
+    create_payload = next(
+        call[1] for call in provider.calls if call[0] == "create_release"
+    )
+    assert create_payload["draft"] is False
+    assert "list_releases" not in _call_names(provider)
+    assert "update_release" not in _call_names(provider)
+
+
+def test_draft_manifest_stays_draft_and_verifies_via_release_listing(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(tmp_path, draft=True)
+    provider = FakeProvider()
+
+    result = publish_manifest(
+        manifest, workspace=tmp_path, provider=provider, repository=REPOSITORY
+    )
+
+    assert result["created"] is True
+    assert result["uploaded_count"] == 1
+    assert provider.releases["v1.0.0"]["draft"] is True
+    assert "update_release" not in _call_names(provider)
+    assert _call_names(provider).count("list_releases") == 2
+
+
+def test_duplicate_draft_releases_fail_closed(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    provider = FakeProvider()
+    draft_release = _release(
+        {
+            "tag_name": "v1.0.0",
+            "name": "v1.0.0",
+            "body": BODY.decode(),
+            "draft": True,
+            "prerelease": False,
+            "make_latest": "false",
+        },
+        release_id=41,
+    )
+    provider.releases["v1.0.0"] = draft_release
+    provider.extra_releases.append({**draft_release, "id": 42})
+
+    error = _publish_error(manifest, provider)
+
+    assert error.code == "duplicate release"
+    assert "create_release" not in _call_names(provider)
+
+
+@pytest.mark.parametrize(
+    "listing",
+    (
+        pytest.param({"tag_name": "v1.0.0"}, id="object"),
+        pytest.param("v1.0.0", id="string"),
+    ),
+)
+def test_release_listing_must_be_a_sequence(
+    tmp_path: Path, github_env: pytest.MonkeyPatch, listing: Any
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    provider = FakeProvider()
+
+    def list_releases(_repository: str, *, page: int, per_page: int) -> Any:
+        del per_page
+        provider.calls.append(("list_releases", page))
+        return listing
+
+    provider.list_releases = list_releases  # type: ignore[method-assign]
+    error = _publish_error(manifest, provider)
+
+    assert error.code == "release page"
+
+
+def test_release_listing_beyond_page_bound_fails_closed(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    provider = FakeProvider()
+    provider.page_size = 1
+    provider.extra_releases.append({"tag_name": "v0.9.0", "draft": False})
+
+    error = _publish_error(
+        manifest, provider, limits=PublishLimits(max_pages=1, asset_page_size=1)
+    )
+
+    assert error.code == "release pagination"
+
+
+def test_ambiguous_publish_draft_converges_via_single_readback(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    provider = FakeProvider()
+    original_update = provider.update_release
+
+    def update_then_timeout(
+        repository: str, release_id: int, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        original_update(repository, release_id, payload)
+        raise TimeoutError()
+
+    provider.update_release = update_then_timeout  # type: ignore[method-assign]
+    result = publish_manifest(
+        manifest, workspace=tmp_path, provider=provider, repository=REPOSITORY
+    )
+
+    assert result["created"] is True
+    assert _call_names(provider).count("update_release") == 1
+    assert _call_names(provider).count("get_release_by_tag") == 3
+
+
+def test_unverifiable_publish_draft_response_and_identity_mismatch(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    provider = FakeProvider()
+    original_update = provider.update_release
+
+    def update_returning_partial(
+        repository: str, release_id: int, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        original_update(repository, release_id, payload)
+        return {"id": 41}
+
+    provider.update_release = update_returning_partial  # type: ignore[method-assign]
+    result = publish_manifest(
+        manifest, workspace=tmp_path, provider=provider, repository=REPOSITORY
+    )
+    assert result["release_id"] == 41
+
+    provider_mismatch = FakeProvider()
+    original_update_2 = provider_mismatch.update_release
+
+    def update_then_swap_id(
+        repository: str, release_id: int, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        updated = original_update_2(repository, release_id, payload)
+        updated["id"] = 99
+        return updated
+
+    provider_mismatch.update_release = update_then_swap_id  # type: ignore[method-assign]
+    error = _publish_error(manifest, provider_mismatch)
+    assert error.code == "release identity"
+
+
+def test_publish_draft_definitive_and_missing_readback_errors(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    provider_403 = FakeProvider()
+    provider_403.update_error = ProviderHttpError("publish release", status=403)
+    error_403 = _publish_error(manifest, provider_403)
+    assert error_403.code == "publish release"
+    assert _call_names(provider_403).count("get_release_by_tag") == 1
+
+    provider_503 = FakeProvider()
+    provider_503.update_error = ProviderHttpError("publish release", status=503)
+    error_503 = _publish_error(manifest, provider_503)
+    assert isinstance(error_503, AmbiguousProviderError)
+    assert error_503.code == "publish release readback"
+
+
+def test_http_list_releases_and_update_release_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opener = _StaticOpener(_BytesResponse(200, b'{"tag_name":"v1.0.0"}'))
+    _install_opener(monkeypatch, opener)
+    provider = HttpGithubProvider("test-token")
+
+    with pytest.raises(ProviderError) as page_error:
+        provider.list_releases(REPOSITORY, page=0, per_page=100)
+    assert page_error.value.code == "release pagination"
+
+    with pytest.raises(ProviderError) as shape_error:
+        provider.list_releases(REPOSITORY, page=1, per_page=50)
+    assert shape_error.value.code == "release page"
+    assert opener.urls == [f"{_API}/releases?page=1&per_page=50"]
