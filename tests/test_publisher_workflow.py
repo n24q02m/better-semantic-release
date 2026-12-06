@@ -17,7 +17,7 @@ PUBLISH_ACTION = ROOT / "publish-action" / "action.yml"
 REGISTRY_ACTION = ROOT / "registry-action" / "action.yml"
 REGISTRY_SCRIPT = ROOT / "scripts" / "action_pin_registry.py"
 PUBLISHER_DIGEST = (
-    "sha256:69b5e6abd7d98f7e912f707bf49331f3f542dda927b67a342961c32b894535f8"
+    "sha256:d0fa7cf79e7da9e463bd8ec502818e78acd55f0cd44eabba5c8f5abff340a3ca"
 )
 
 
