@@ -32,7 +32,7 @@ outputs:
 
 runs:
   using: docker
-  image: docker://ghcr.io/n24q02m/better-semantic-release-publisher@sha256:69b5e6abd7d98f7e912f707bf49331f3f542dda927b67a342961c32b894535f8
+  image: docker://ghcr.io/n24q02m/better-semantic-release-publisher@sha256:d0fa7cf79e7da9e463bd8ec502818e78acd55f0cd44eabba5c8f5abff340a3ca
   env:
     INPUT_TOKEN: ${{ inputs.token }}
   args:
