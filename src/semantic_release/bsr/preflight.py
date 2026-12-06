@@ -17,10 +17,13 @@ from typing import TYPE_CHECKING, Mapping
 
 from git import Repo
 
-if TYPE_CHECKING:
-    from semantic_release.bsr.explain import ReleaseDecision
-
-from semantic_release.bsr.explain import BumpStats, classify_no_release
+from semantic_release.bsr.doctor import is_shallow_repo
+from semantic_release.bsr.explain import (
+    NO_QUALIFYING_COMMITS,
+    BumpStats,
+    ReleaseDecision,
+    classify_no_release,
+)
 from semantic_release.bsr.guards import is_orphaned_recompute
 from semantic_release.bsr.path_filter import make_path_filter
 from semantic_release.bsr.summary import build_summary, resolve_components
@@ -29,6 +32,7 @@ from semantic_release.cli.commands.version import (
     last_released,
 )
 from semantic_release.version.algorithm import next_version, tags_and_versions
+from semantic_release.version.version import Version
 
 if TYPE_CHECKING:  # pragma: no cover
     from pathlib import Path
@@ -37,7 +41,6 @@ if TYPE_CHECKING:  # pragma: no cover
     from semantic_release.bsr.summary import ComponentPlan
     from semantic_release.cli.config import RawConfig, RuntimeContext
     from semantic_release.enums import LevelBump
-    from semantic_release.version.version import Version
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,7 @@ class ReleaseState:
     bump_stats: BumpStats | None
     decision: ReleaseDecision | None
     components: tuple[ComponentPlan, ...]
+    shallow_truncated: bool = False
 
     @property
     def would_release(self) -> bool:
@@ -100,21 +104,45 @@ def compute_release_state(
             )
         )
 
-    new_version = next_version(
-        repo=Repo(str(repo_dir)),
-        translator=translator,
-        commit_parser=parser,
-        prerelease=prerelease,
-        major_on_zero=runtime.major_on_zero,
-        allow_zero_version=runtime.allow_zero_version,
-        commit_path_filter=_bsr_path_filter,
-        bump_stats_sink=_stash_bump_stats,
-    )
-
-    # Already-released? Same classification as `version`, recorded as a
-    # decision instead of an early exit.
-    decision: ReleaseDecision | None = None
     with Repo(str(repo_dir)) as git_repo:
+        if not git_repo.head.is_valid():
+            # Unborn branch (0 commits): no history to traverse yet.
+            return ReleaseState(
+                previous_version=previous_version,
+                new_version=Version.parse(previous_version or "0.0.0"),
+                bump_stats=None,
+                decision=ReleaseDecision(reason=NO_QUALIFYING_COMMITS, commit_count=0),
+                components=(),
+            )
+
+        try:
+            new_version = next_version(
+                repo=git_repo,
+                translator=translator,
+                commit_parser=parser,
+                prerelease=prerelease,
+                major_on_zero=runtime.major_on_zero,
+                allow_zero_version=runtime.allow_zero_version,
+                commit_path_filter=_bsr_path_filter,
+                bump_stats_sink=_stash_bump_stats,
+            )
+        except ValueError as exc:
+            if "could not be resolved" in str(exc) and is_shallow_repo(git_repo):
+                return ReleaseState(
+                    previous_version=previous_version,
+                    new_version=Version.parse(previous_version or "0.0.0"),
+                    bump_stats=None,
+                    decision=ReleaseDecision(
+                        reason=NO_QUALIFYING_COMMITS, commit_count=0
+                    ),
+                    components=(),
+                    shallow_truncated=True,
+                )
+            raise
+
+        # Already-released? Same classification as `version`, recorded as a
+        # decision instead of an early exit.
+        decision: ReleaseDecision | None = None
         previously_released_versions = {
             v for _, v in tags_and_versions(list(git_repo.tags), translator)
         }
@@ -125,23 +153,32 @@ def compute_release_state(
         )
 
     components: tuple[ComponentPlan, ...] = ()
+    shallow_truncated = False
     if bsr_cfg.summary:
         resolved = resolve_components(
             bsr_cfg,
             default_name=runtime.project_metadata.get("name", "") or "(repo)",
         )
         with Repo(str(repo_dir)) as summary_repo:
-            components = build_summary(
-                resolved,
-                repo=summary_repo,
-                translator=translator,
-                commit_parser=parser,
-                prerelease=prerelease,
-                major_on_zero=runtime.major_on_zero,
-                allow_zero_version=runtime.allow_zero_version,
-                component_path_map=bsr_cfg.component_path_map,
-                component_graph=bsr_cfg.component_graph,
-            )
+            try:
+                components = build_summary(
+                    resolved,
+                    repo=summary_repo,
+                    translator=translator,
+                    commit_parser=parser,
+                    prerelease=prerelease,
+                    major_on_zero=runtime.major_on_zero,
+                    allow_zero_version=runtime.allow_zero_version,
+                    component_path_map=bsr_cfg.component_path_map,
+                    component_graph=bsr_cfg.component_graph,
+                )
+            except ValueError as exc:
+                if "could not be resolved" in str(exc) and is_shallow_repo(
+                    summary_repo
+                ):
+                    shallow_truncated = True
+                else:
+                    raise
 
     return ReleaseState(
         previous_version=previous_version,
@@ -149,4 +186,5 @@ def compute_release_state(
         bump_stats=_bump_stats_box[0] if _bump_stats_box else None,
         decision=decision,
         components=components,
+        shallow_truncated=shallow_truncated,
     )
