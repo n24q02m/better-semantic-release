@@ -4,6 +4,31 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.16.1-beta.1:
+
+v1.16.1-beta.1 (2026-12-06)
+===========================
+
+🪲 Bug Fixes
+------------
+
+* Handle detached head, unborn branches, and shallow clones in doctor and verify (`PR#340`_,
+  `0def138`_)
+
+* Pass explicit git identity in shallow clone cli test (`PR#340`_, `0def138`_)
+
+* **deps**: Update github/codeql-action action to v4.39.5 (`PR#339`_, `2746a6c`_)
+
+* **deps**: Update python:3.13-slim-bookworm Docker digest to f0fa218 (`PR#338`_, `7a1e845`_)
+
+.. _0def138: https://github.com/n24q02m/better-semantic-release/commit/0def138a1b3f6c77dd7e85932c89e56b3defccc9
+.. _2746a6c: https://github.com/n24q02m/better-semantic-release/commit/2746a6c11043793213d3858ea899f1750fb40e9f
+.. _7a1e845: https://github.com/n24q02m/better-semantic-release/commit/7a1e8454d115125eaab2f4a893a66d3f766be9b1
+.. _PR#338: https://github.com/n24q02m/better-semantic-release/pull/338
+.. _PR#339: https://github.com/n24q02m/better-semantic-release/pull/339
+.. _PR#340: https://github.com/n24q02m/better-semantic-release/pull/340
+
+
 .. _changelog-v1.16.0:
 
 v1.16.0 (2026-12-02)
