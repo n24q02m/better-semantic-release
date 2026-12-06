@@ -208,7 +208,20 @@ def test_doctor_reports_undeclared_monorepo_manifest(
 
 def _git(cwd: Path | None, *args: str) -> None:
     git_exe = shutil.which("git") or "git"
-    subprocess.run([git_exe, *args], cwd=cwd, check=True)  # noqa: S603
+    subprocess.run(  # noqa: S603
+        [
+            git_exe,
+            "-c",
+            "user.name=demo",
+            "-c",
+            "user.email=demo@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        cwd=cwd,
+        check=True,
+    )
 
 
 def _pyproject_base() -> str:
