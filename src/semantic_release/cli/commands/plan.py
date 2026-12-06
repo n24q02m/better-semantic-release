@@ -215,6 +215,19 @@ def plan(
 
     ctx.call_on_close(_emit)
 
+    if state.shallow_truncated:
+        _plan_state["blockers"] = (
+            *_plan_state["blockers"],
+            Blocker(
+                code="SHALLOW_CLONE",
+                message=(
+                    "repository is a shallow clone whose missing history "
+                    "prevented commit/tag traversal"
+                ),
+                remediation="fetch full history (git fetch --unshallow or configure CI fetch-depth: 0)",
+            ),
+        )
+
     # Orphaned-history silent-freeze: guard trip becomes a blocker row.
     if (
         state.decision is not None

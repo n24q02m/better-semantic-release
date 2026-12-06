@@ -38,11 +38,13 @@ from semantic_release.bsr.doctor import (
     STATUS_PASS,
     CheckResult,
     DoctorReport,
+    active_branch_label,
     check_branch_config,
     check_branch_sync,
     check_hvcs_token,
     check_missing_remote,
     check_registry_state,
+    check_shallow_clone,
 )
 from semantic_release.bsr.plan_drift import (
     DriftFinding,
@@ -53,7 +55,11 @@ from semantic_release.bsr.plan_drift import (
 from semantic_release.bsr.preflight import compute_release_state
 from semantic_release.bsr.repair import evaluate_repair_status
 from semantic_release.cli.config import RuntimeContext
-from semantic_release.errors import MissingGitRemote, NotAReleaseBranch
+from semantic_release.errors import (
+    DetachedHeadGitError,
+    MissingGitRemote,
+    NotAReleaseBranch,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from click import Context
@@ -168,7 +174,7 @@ def _commit_preset_checks(
 
 def _active_branch(repo_dir: object) -> str:
     with Repo(str(repo_dir)) as repo:
-        return str(repo.active_branch)
+        return active_branch_label(repo)
 
 
 def _plan_drift_checks(
@@ -308,12 +314,18 @@ def verify(
         runtime = RuntimeContext.from_raw_config(
             raw, global_cli_options=cli_ctx.global_opts
         )
-    except (NotAReleaseBranch, GitCommandError, MissingGitRemote) as exc:
-        # Runtime construction refuses non-release branches and dies on remote
-        # probing; both are exactly what verify must REPORT and fail closed on.
+    except (
+        NotAReleaseBranch,
+        GitCommandError,
+        MissingGitRemote,
+        DetachedHeadGitError,
+    ) as exc:
+        # Runtime construction refuses non-release branches/detached HEAD and dies
+        # on remote probing; both are exactly what verify must REPORT and fail closed on.
         with Repo(str(raw.repo_dir)) as repo:
             checks.append(check_missing_remote(repo))
-        active = str(repo.active_branch) if not repo.bare else "(bare)"
+            checks.append(check_shallow_clone(repo))
+            active = active_branch_label(repo)
         checks.append(
             check_branch_config(
                 tuple(cfg.match for cfg in raw.branches.values()),
@@ -352,6 +364,7 @@ def verify(
 
     with Repo(str(runtime.repo_dir)) as repo:
         checks.append(check_missing_remote(repo))
+        checks.append(check_shallow_clone(repo, truncated=state.shallow_truncated))
 
     checks.append(
         check_branch_config(

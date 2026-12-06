@@ -9,8 +9,11 @@ must fail closed (exit 1) when a policy blocker trips.
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
 from git import Actor, Repo
 
 from semantic_release.cli.commands.main import main
@@ -19,8 +22,6 @@ from tests.conftest import get_cli_runner
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 _AUTHOR = Actor("demo", "demo@example.com")
 
@@ -203,3 +204,118 @@ def test_doctor_reports_undeclared_monorepo_manifest(
     assert manifest_row["status"] == "fail"
     assert manifest_row["severity"] == "warning"
     assert "apps/web/package.json" in manifest_row["why"]
+
+
+def _git(cwd: Path | None, *args: str) -> None:
+    git_exe = shutil.which("git") or "git"
+    subprocess.run(  # noqa: S603
+        [
+            git_exe,
+            "-c",
+            "user.name=demo",
+            "-c",
+            "user.email=demo@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        cwd=cwd,
+        check=True,
+    )
+
+
+def _pyproject_base() -> str:
+    return (
+        '[project]\nname = "demo"\nversion = "0.1.0"\n'
+        '[tool.semantic_release]\nversion_toml = ["pyproject.toml:project.version"]\n'
+    )
+
+
+def test_detached_head_doctor_and_verify_report_structured_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proj = _build_repo(tmp_path, monkeypatch)
+    _git(proj, "checkout", "--detach", "HEAD")
+
+    doc_res = _invoke("doctor", "--offline", "--format", "json")
+    assert doc_res.exit_code == 0
+    doc = json.loads(str(doc_res.stdout))
+    assert doc["blocked"] is True
+    branch_row = next(c for c in doc["checks"] if c["code"] == "BRANCH_CONFIG")
+    assert branch_row["status"] == "fail"
+    assert "(detached)" in branch_row["what"]
+
+    ver_res = _invoke("verify", "--offline", "--format", "json")
+    assert ver_res.exit_code == 1
+    vdoc = json.loads(str(ver_res.stdout))
+    assert vdoc["blocked"] is True
+    v_branch = next(c for c in vdoc["checks"] if c["code"] == "BRANCH_CONFIG")
+    assert "(detached)" in v_branch["what"]
+
+
+def test_unborn_branch_doctor_verify_and_plan_handle_zero_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proj = tmp_path / "unborn"
+    proj.mkdir()
+    _git(proj, "init", "-b", "main")
+    _git(proj, "remote", "add", "origin", "https://github.com/example/demo.git")
+    _write(proj / "pyproject.toml", _pyproject_base())
+    monkeypatch.chdir(proj)
+
+    doc_res = _invoke("doctor", "--offline", "--format", "json")
+    assert doc_res.exit_code == 0
+    doc = json.loads(str(doc_res.stdout))
+    assert any(
+        c["code"] == "BRANCH_SYNC" and c["status"] == "skip" for c in doc["checks"]
+    )
+
+    ver_res = _invoke("verify", "--offline", "--format", "json")
+    assert ver_res.exit_code == 0
+    vdoc = json.loads(str(ver_res.stdout))
+    assert vdoc["blocked"] is False
+    assert any(
+        c["code"] == "BRANCH_SYNC" and c["status"] == "skip" for c in vdoc["checks"]
+    )
+
+    plan_res = _invoke("plan", "--format", "json")
+    assert plan_res.exit_code == 0
+    pdoc = json.loads(str(plan_res.stdout))
+    assert pdoc["head_sha"] is None
+    assert pdoc["version"] == "0.0.0"
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+def test_shallow_clone_reports_shallow_check_without_crashing(
+    depth: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin = _build_repo(tmp_path / f"origin_{depth}", monkeypatch)
+    _write(origin / "f1.txt", "1\n")
+    _git(origin, "add", ".")
+    _git(origin, "commit", "-m", "fix: c1")
+    _write(origin / "f2.txt", "2\n")
+    _git(origin, "add", ".")
+    _git(origin, "commit", "-m", "fix: c2")
+
+    shallow = tmp_path / f"shallow_{depth}"
+    _git(None, "clone", f"--depth={depth}", origin.as_uri(), str(shallow))
+    monkeypatch.chdir(shallow)
+
+    doc_res = _invoke("doctor", "--offline", "--format", "json")
+    assert doc_res.exit_code == 0
+    doc = json.loads(str(doc_res.stdout))
+    shallow_row = next(c for c in doc["checks"] if c["code"] == "SHALLOW_CLONE")
+    assert shallow_row["status"] == "fail"
+    assert shallow_row["severity"] == "blocker"
+
+    ver_res = _invoke("verify", "--offline", "--format", "json")
+    assert ver_res.exit_code == 1
+    vdoc = json.loads(str(ver_res.stdout))
+    assert any(
+        c["code"] == "SHALLOW_CLONE" and c["status"] == "fail" for c in vdoc["checks"]
+    )
+
+    plan_res = _invoke("plan", "--format", "json")
+    assert plan_res.exit_code == 0
+    pdoc = json.loads(str(plan_res.stdout))
+    assert any(b["code"] == "SHALLOW_CLONE" for b in pdoc["blockers"])

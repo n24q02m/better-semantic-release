@@ -186,6 +186,49 @@ def check_tag_format(repo: GitRepo, translator: VersionTranslator) -> CheckResul
     )
 
 
+def active_branch_label(repo: GitRepo) -> str:
+    """Return a display label for HEAD without crashing on detached or bare repos."""
+    if repo.bare:
+        return "(bare)"
+    if repo.head.is_detached:
+        return "(detached)"
+    return str(repo.active_branch)
+
+
+def is_shallow_repo(repo: GitRepo) -> bool:
+    """True when ``repo`` is a shallow clone."""
+    from git.exc import GitCommandError  # noqa: PLC0415
+
+    try:
+        return str(repo.git.rev_parse("--is-shallow-repository")).strip() == "true"
+    except GitCommandError:
+        return False
+
+
+def check_shallow_clone(repo: GitRepo, *, truncated: bool = False) -> CheckResult:
+    """Report shallow clones; fail as a blocker when history truncation breaks version math."""
+    if truncated or is_shallow_repo(repo):
+        return CheckResult(
+            code="SHALLOW_CLONE",
+            severity=SEVERITY_BLOCKER if truncated else SEVERITY_WARNING,
+            status=STATUS_FAIL,
+            what=(
+                "repository is a shallow clone whose missing history prevented "
+                "commit/tag traversal"
+                if truncated
+                else "repository is a shallow clone; commit history may be incomplete"
+            ),
+            why="version calculation and tag reachability require commits back to the last release tag",
+            fix="fetch full history (git fetch --unshallow or configure CI fetch-depth: 0)",
+        )
+    return CheckResult(
+        code="SHALLOW_CLONE",
+        severity=SEVERITY_WARNING,
+        status=STATUS_PASS,
+        what="repository has full git history",
+    )
+
+
 def check_branch_config(
     match_patterns: Sequence[str],
     active_branch: str,
@@ -406,7 +449,7 @@ def _compare_with_upstream(
             f"branch '{branch}' is in sync with '{upstream.label}'",
         )
     notes = [_STALE_TRACKING_NOTE] if stale else []
-    if repo.git.rev_parse("--is-shallow-repository") == "true":
+    if is_shallow_repo(repo):
         notes.append(_SHALLOW_NOTE)
     counts = _ahead_behind(repo, head_sha, upstream_sha)
     if counts is None:

@@ -24,6 +24,7 @@ from semantic_release.bsr.config import load_bsr_config
 from semantic_release.bsr.doctor import (
     _LIVE_PROBE,
     DoctorReport,
+    active_branch_label,
     check_branch_config,
     check_branch_sync,
     check_hvcs_token,
@@ -31,6 +32,7 @@ from semantic_release.bsr.doctor import (
     check_monorepo_undeclared_manifests,
     check_prerelease_consistency,
     check_registry_state,
+    check_shallow_clone,
     check_tag_format,
     check_trusted_publishing,
     check_version_consistency,
@@ -39,7 +41,11 @@ from semantic_release.bsr.doctor import (
 from semantic_release.bsr.preflight import compute_release_state
 from semantic_release.bsr.version_sources import resolve_version_sources
 from semantic_release.cli.config import RuntimeContext
-from semantic_release.errors import MissingGitRemote, NotAReleaseBranch
+from semantic_release.errors import (
+    DetachedHeadGitError,
+    MissingGitRemote,
+    NotAReleaseBranch,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from click import Context
@@ -49,7 +55,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 def _active_branch(repo_dir: object) -> str:
     with Repo(str(repo_dir)) as repo:
-        return str(repo.active_branch)
+        return active_branch_label(repo)
 
 
 def _print_report(report: DoctorReport, output_format: str) -> None:
@@ -120,13 +126,19 @@ def doctor(
         runtime = RuntimeContext.from_raw_config(
             raw, global_cli_options=cli_ctx.global_opts
         )
-    except (NotAReleaseBranch, GitCommandError, MissingGitRemote) as exc:
-        # Runtime construction refuses non-release branches and dies on remote
-        # probing; doctor reports both instead of crashing.
+    except (
+        NotAReleaseBranch,
+        GitCommandError,
+        MissingGitRemote,
+        DetachedHeadGitError,
+    ) as exc:
+        # Runtime construction refuses non-release branches/detached HEAD and dies
+        # on remote probing; doctor reports both instead of crashing.
         del exc  # the branch/remote check rows carry the diagnosis
         with Repo(str(raw.repo_dir)) as repo:
             checks.append(check_missing_remote(repo))
-        active = str(repo.active_branch) if not repo.bare else "(bare)"
+            checks.append(check_shallow_clone(repo))
+            active = active_branch_label(repo)
         checks.append(
             check_branch_config(
                 tuple(cfg.match for cfg in raw.branches.values()),
@@ -145,6 +157,7 @@ def doctor(
 
     with Repo(str(runtime.repo_dir)) as repo:
         checks.append(check_missing_remote(repo))
+        checks.append(check_shallow_clone(repo, truncated=state.shallow_truncated))
         checks.append(check_tag_format(repo, runtime.version_translator))
 
     branch_matches = tuple(cfg.match for cfg in raw.branches.values())
