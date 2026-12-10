@@ -65,7 +65,7 @@ docs = [
   "furo ~=2025.12",
 ]
 test = [
-  "coverage[toml] ~=7.17",
+  "coverage[toml] ~=7.18",
   "filelock ~=3.32",
   "flatdict ~=4.1",
   "freezegun ~=1.5",
