@@ -4,6 +4,24 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.16.2-beta.1:
+
+v1.16.2-beta.1 (2026-12-11)
+===========================
+
+🪲 Bug Fixes
+------------
+
+* **deps**: Update non-major dependencies (`PR#343`_, `ebe2501`_)
+
+* **deps**: Update python-gitlab to v9 (`PR#342`_, `ad91c34`_)
+
+.. _ad91c34: https://github.com/n24q02m/better-semantic-release/commit/ad91c34356f504cce6601c993e1624c8347610d7
+.. _ebe2501: https://github.com/n24q02m/better-semantic-release/commit/ebe25014ffa3a1cb8898e46de4630e1c9436250d
+.. _PR#342: https://github.com/n24q02m/better-semantic-release/pull/342
+.. _PR#343: https://github.com/n24q02m/better-semantic-release/pull/343
+
+
 .. _changelog-v1.16.1:
 
 v1.16.1 (2026-12-06)
