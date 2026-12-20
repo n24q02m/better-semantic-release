@@ -87,9 +87,10 @@ jobs:
         run: uv run --no-sync python -c "import sys; assert f'{sys.version_info.major}.{sys.version_info.minor}' == '${{ matrix.python-version }}', sys.version"
 
       - name: Set up Socket Firewall
-        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        uses: SocketDev/action@9ba0dc64cc8718a5e775c1cbcad779f4788bf6a6 # v1.4.0
         with:
           mode: firewall
+          shims: false
 
       - name: Install project + test + mypy + dev (ruff) deps
         run: sfw uv pip install -e ".[test,mypy,dev]"
@@ -153,10 +154,13 @@ jobs:
       - name: Create venv (Python 3.15)
         run: uv venv --python 3.15
 
+      # shims: false keeps uv direct on PATH; v1.4.0's default uv.cmd shim routes
+      # `uv run` through cmd.exe and breaks shellingham.detect_shell() under pwsh.
       - name: Set up Socket Firewall
-        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        uses: SocketDev/action@9ba0dc64cc8718a5e775c1cbcad779f4788bf6a6 # v1.4.0
         with:
           mode: firewall
+          shims: false
 
       # [test] only -- the same set tox declares for its test environment.
       # shell: bash is required on windows-latest because sfw silently exits 0
@@ -204,10 +208,13 @@ jobs:
       - name: Create venv (Python 3.15)
         run: uv venv --python 3.15
 
+      # shims: false keeps uv direct on PATH; v1.4.0's default uv.cmd shim routes
+      # `uv run` through cmd.exe and breaks shellingham.detect_shell() under pwsh.
       - name: Set up Socket Firewall
-        uses: SocketDev/action@ba6de6cc0565af1f42295590380973573297e31f # v1.3.2
+        uses: SocketDev/action@9ba0dc64cc8718a5e775c1cbcad779f4788bf6a6 # v1.4.0
         with:
           mode: firewall
+          shims: false
 
       - name: Install project + test deps
         shell: bash
