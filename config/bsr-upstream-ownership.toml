@@ -23,14 +23,6 @@ reason = "Current fork difference is intentionally retained and declared for own
 gates = ["other"]
 
 [[ownership]]
-path = ".github/FUNDING.yml"
-status = "A"
-kind = "other"
-owner = "repo-maintainers"
-reason = "GitHub Sponsors funding configuration retained for this repository."
-gates = ["other"]
-
-[[ownership]]
 path = ".github/ISSUE_TEMPLATE/bug_report.md"
 status = "A"
 kind = "other"
