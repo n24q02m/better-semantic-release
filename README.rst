@@ -480,6 +480,19 @@ the local remote-tracking ref as it is, and the row says that ref may be stale: 
 reported as a skip rather than a pass, while a local mismatch still fails.
 ``doctor --offline`` cannot be combined with ``--check-registry``.
 
+Sponsors & Commercial Support
+=============================
+
+This project is open source under the Apache-2.0 license and free to use. If it saves
+your team time, consider backing ongoing maintenance via
+`GitHub Sponsors <https://github.com/sponsors/n24q02m>`_ ($5, $25, $100 monthly, or
+custom amount).
+
+Need self-hosted hardening, release-pipeline setup, or scoped commercial support ($199
+setup, $399 custom MCP sprint, $100/mo advisory)? See
+`Sponsors & Support <https://docs.n24q02m.com/support/>`_ or email
+`contact@n24q02m.com <mailto:contact@n24q02m.com>`_.
+
 ----
 
 Python Semantic Release
