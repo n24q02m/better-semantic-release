@@ -4,6 +4,37 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.17.0-beta.1:
+
+v1.17.0-beta.1 (2026-12-22)
+===========================
+
+✨ Features
+-----------
+
+* Add sponsors section and funding config (`PR#346`_, `906ea7c`_)
+
+🪲 Bug Fixes
+------------
+
+* Register funding config in upstream ownership manifest (`PR#346`_, `906ea7c`_)
+
+* Remove redundant repo FUNDING.yml in favor of org default (`PR#348`_, `06d6b6e`_)
+
+* **deps**: Update non-major dependencies (`PR#345`_, `354d447`_)
+
+* **deps**: Update pytest-env to ~=1.9 (`PR#344`_, `cc222fb`_)
+
+.. _06d6b6e: https://github.com/n24q02m/better-semantic-release/commit/06d6b6e81a813a79fb31c07991040958613f2518
+.. _354d447: https://github.com/n24q02m/better-semantic-release/commit/354d44799cb8ed89e404b9e92fb4d0be7f17cf40
+.. _906ea7c: https://github.com/n24q02m/better-semantic-release/commit/906ea7c07cd3f2da5c90bca7d0c4f1772b49e2b1
+.. _cc222fb: https://github.com/n24q02m/better-semantic-release/commit/cc222fbf145550d856c787cd9fa9e2d4850fb15b
+.. _PR#344: https://github.com/n24q02m/better-semantic-release/pull/344
+.. _PR#345: https://github.com/n24q02m/better-semantic-release/pull/345
+.. _PR#346: https://github.com/n24q02m/better-semantic-release/pull/346
+.. _PR#348: https://github.com/n24q02m/better-semantic-release/pull/348
+
+
 .. _changelog-v1.16.2:
 
 v1.16.2 (2026-12-11)
