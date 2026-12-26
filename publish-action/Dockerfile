@@ -1,7 +1,7 @@
 # Authoritative readback (2026-08-29):
 #   docker buildx imagetools inspect python:3.13-slim-bookworm
 #   index digest = sha256:c45a22ea000adfd9cda29364bbe7edd23001ce5cc2ad15857cfbf7766943b9ca
-FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
+FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
 
 WORKDIR /opt/publisher
 
