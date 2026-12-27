@@ -4,6 +4,24 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.17.1-beta.1:
+
+v1.17.1-beta.1 (2026-12-27)
+===========================
+
+🪲 Bug Fixes
+------------
+
+* **deps**: Update non-major dependencies (`PR#349`_, `892d74b`_)
+
+* **deps**: Update python:3.13-slim-bookworm Docker digest to e7eb637 (`PR#350`_, `9ffb3b1`_)
+
+.. _892d74b: https://github.com/n24q02m/better-semantic-release/commit/892d74b3022e33d669430a5bd423aaa57f65b660
+.. _9ffb3b1: https://github.com/n24q02m/better-semantic-release/commit/9ffb3b11fc4c06346e9aa64e5c1c3464d0f9e2a0
+.. _PR#349: https://github.com/n24q02m/better-semantic-release/pull/349
+.. _PR#350: https://github.com/n24q02m/better-semantic-release/pull/350
+
+
 .. _changelog-v1.17.0:
 
 v1.17.0 (2026-12-22)
