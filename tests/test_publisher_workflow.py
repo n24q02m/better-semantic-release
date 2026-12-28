@@ -122,7 +122,10 @@ def test_bump_taps_dispatches_stable_only_and_checks_beta_reachability() -> None
     }
     bump = document["jobs"]["bump-taps"]
     assert bump["needs"] == ["release"]
-    assert bump["if"] == "inputs.operation == 'release' && needs.release.outputs.released == 'true'"
+    assert (
+        bump["if"]
+        == "inputs.operation == 'release' && needs.release.outputs.released == 'true'"
+    )
     assert bump["permissions"] == {"contents": "read"}
     steps = {step.get("name"): step for step in bump["steps"]}
     app_token = steps["Generate GitHub App Token"]["with"]
@@ -134,7 +137,10 @@ def test_bump_taps_dispatches_stable_only_and_checks_beta_reachability() -> None
     stable_step = steps["Dispatch the tap and bucket cd.yml (stable)"]
     assert stable_step["if"] == "needs.release.outputs.is_prerelease != 'true'"
     assert "-f package=bsr" in stable_step["run"]
-    assert "better-semantic-release/$VERSION/json" in steps["Wait for PyPI to serve the release"]["run"]
+    assert (
+        "better-semantic-release/$VERSION/json"
+        in steps["Wait for PyPI to serve the release"]["run"]
+    )
 
 
 def test_final_publisher_action_pins_verified_candidate_digest() -> None:
