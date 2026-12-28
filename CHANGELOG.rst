@@ -4,6 +4,27 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.18.0-beta.2:
+
+v1.18.0-beta.2 (2026-12-28)
+===========================
+
+🪲 Bug Fixes
+------------
+
+* Classify README.rst in registry freshness route (`PR#354`_, `3697496`_)
+
+📖 Documentation
+----------------
+
+* Add quick start, release-pipeline highlights, and docs links to README (`PR#353`_, `88cd625`_)
+
+.. _3697496: https://github.com/n24q02m/better-semantic-release/commit/369749655cab3a2905cf5dcedd6491e4cb14128b
+.. _88cd625: https://github.com/n24q02m/better-semantic-release/commit/88cd62541c4352d10ff19abb5e8e214dcf3429d9
+.. _PR#353: https://github.com/n24q02m/better-semantic-release/pull/353
+.. _PR#354: https://github.com/n24q02m/better-semantic-release/pull/354
+
+
 .. _changelog-v1.18.0-beta.1:
 
 v1.18.0-beta.1 (2026-12-28)
