@@ -4,6 +4,25 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.18.0-beta.1:
+
+v1.18.0-beta.1 (2026-12-28)
+===========================
+
+✨ Features
+-----------
+
+* **cd**: Dispatch homebrew-tap and scoop-bucket bumps on stable release (`PR#352`_, `d0c101a`_)
+
+🪲 Bug Fixes
+------------
+
+* **test**: Format test_publisher_workflow with ruff (`PR#352`_, `d0c101a`_)
+
+.. _d0c101a: https://github.com/n24q02m/better-semantic-release/commit/d0c101a6b1f6132fb0d8421f49169296919ae142
+.. _PR#352: https://github.com/n24q02m/better-semantic-release/pull/352
+
+
 .. _changelog-v1.17.1:
 
 v1.17.1 (2026-12-27)
