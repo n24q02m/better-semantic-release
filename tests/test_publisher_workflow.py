@@ -423,6 +423,13 @@ def test_unlisted_drift_without_publisher_change_still_fails_closed(
     assert "publisher-bound source moved" not in output
 
 
+def test_readme_drift_without_publisher_change_is_classified(tmp_path: Path) -> None:
+    output = _run_freshness_route(tmp_path, ["README.rst"])
+    assert "unclassified source drift" not in output
+    assert "publisher-bound source moved" not in output
+    assert "source drift is stable-only release metadata" in output
+
+
 def test_workflow_validator_pin_supports_attestations() -> None:
     content = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
     match = re.search(
