@@ -66,6 +66,64 @@ starting points (Python, Node, Rust, generic repos) live in
    :depth: 2
    :local:
 
+Quick start
+===========
+
+Install the CLI (exposes ``semantic-release``, ``bsr``, ``better-semantic-release``,
+``python-semantic-release``, and ``psr``):
+
+.. code-block:: sh
+
+    # uv (recommended)
+    uv tool install better-semantic-release
+
+    # pip
+    python -m pip install better-semantic-release
+
+    # Homebrew (macOS / Linux)
+    brew install n24q02m/tap/bsr
+
+    # Scoop (Windows)
+    scoop bucket add n24q02m https://github.com/n24q02m/scoop-bucket
+    scoop install bsr
+
+Preview a release read-only, run policy checks, and check your local setup:
+
+.. code-block:: sh
+
+    bsr --help
+    semantic-release version --print
+
+Use the GitHub Action in CI/CD by pinning a full commit SHA with the exact release
+version in the trailing comment:
+
+.. code-block:: yaml
+
+    - uses: n24q02m/better-semantic-release@<40-char-sha>  # v1.17.1
+
+Release-pipeline highlights
+===========================
+
+* **Draft-first immutable release support** — prepares and verifies candidate artifacts
+  before publishing assets once, reducing partial or stranded tags.
+* **Signed G1 publisher attestation** — releases publish through the digest-pinned
+  ``publish-action`` container image with GitHub provenance attestation and a signed
+  action-pin registry.
+* **Automatic Homebrew tap & Scoop bucket bump** — stable releases dispatch downstream
+  updates to ``homebrew-tap`` and ``scoop-bucket`` automatically (beta runs perform a
+  read-only reachability check only).
+* **Fail-closed safety guards** — orphan-tag and registry-collision checks run before
+  any commit, tag, or push is executed.
+
+Documentation
+=============
+
+* `Overview <https://docs.n24q02m.com/bsr/overview/>`_
+* `Install & usage <https://docs.n24q02m.com/bsr/install/>`_
+* `Action pinning <https://docs.n24q02m.com/bsr/pinning/>`_
+* `Action-pin registry <https://docs.n24q02m.com/bsr/registry/>`_
+* `Release channels <https://docs.n24q02m.com/bsr/channels/>`_
+
 Design principles
 =================
 
