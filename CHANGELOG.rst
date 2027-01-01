@@ -4,6 +4,20 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.18.1-beta.2:
+
+v1.18.1-beta.2 (2027-01-01)
+===========================
+
+🪲 Bug Fixes
+------------
+
+* **publisher**: Pin publisher image digest for #355 (`PR#359`_, `036542d`_)
+
+.. _036542d: https://github.com/n24q02m/better-semantic-release/commit/036542daab3c9d0b12600e222461e008391dc48e
+.. _PR#359: https://github.com/n24q02m/better-semantic-release/pull/359
+
+
 .. _changelog-v1.18.1-beta.1:
 
 v1.18.1-beta.1 (2027-01-01)
