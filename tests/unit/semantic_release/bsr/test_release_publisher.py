@@ -49,6 +49,7 @@ class FakeProvider:
         self.create_error: BaseException | None = None
         self.update_error: BaseException | None = None
         self.upload_errors: dict[str, BaseException] = {}
+        self.delete_errors: dict[int, BaseException] = {}
         self.latest: dict[str, Any] | None = None
         self.page_size = 100
         self.immutable_releases = False
@@ -146,6 +147,14 @@ class FakeProvider:
         }
         self.assets[tag].append(item)
         return item
+
+    def delete_release_asset(self, _repository: str, asset_id: int) -> None:
+        self.calls.append(("delete_release_asset", asset_id))
+        error = self.delete_errors.pop(asset_id, None)
+        if error is not None:
+            raise error
+        for tag, items in self.assets.items():
+            self.assets[tag] = [item for item in items if item.get("id") != asset_id]
 
     def get_latest_release(self, _repository: str) -> dict[str, Any] | None:
         self.calls.append(("get_latest_release", None))
@@ -1415,6 +1424,8 @@ def test_publish_limits_reject_non_positive_bounds(field: str) -> None:
 def test_publish_limits_reject_non_positive_timeout() -> None:
     with pytest.raises(ValueError, match="timeout must be positive"):
         PublishLimits(timeout_seconds=0)
+    with pytest.raises(ValueError, match="timeout must be positive"):
+        PublishLimits(upload_timeout_seconds=0)
 
 
 def test_relative_manifest_path_stages_exact_bytes(
@@ -3207,3 +3218,255 @@ def test_http_list_releases_and_update_release_validation(
         provider.list_releases(REPOSITORY, page=1, per_page=50)
     assert shape_error.value.code == "release page"
     assert opener.urls == [f"{_API}/releases?page=1&per_page=50"]
+
+
+def test_http_provider_uses_upload_timeout_and_handles_204_delete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[str, str, float, int]] = []
+
+    class DummyResponse:
+        def __init__(self, status: int, body: bytes) -> None:
+            self.status = status
+            self._body = body
+            self._done = False
+
+        def read(self, _size: int = -1) -> bytes:
+            if self._done:
+                return b""
+            self._done = True
+            return self._body
+
+        def close(self) -> None:
+            pass
+
+    class RecordingOpener:
+        def open(self, request: Any, *, timeout: float) -> DummyResponse:
+            method = request.get_method()
+            status = 204 if method == "DELETE" else (201 if method == "POST" else 200)
+            body = b"" if status == 204 else b"{}"
+            seen.append((method, request.full_url, timeout, status))
+            return DummyResponse(status, body)
+
+    monkeypatch.setattr(
+        publisher, "_github_ssl_context", publisher.ssl.create_default_context
+    )
+    monkeypatch.setattr(
+        publisher.urllib.request, "build_opener", lambda *_handlers: RecordingOpener()
+    )
+    provider = HttpGithubProvider(
+        "ghs_secret_value",
+        limits=PublishLimits(timeout_seconds=12.0, upload_timeout_seconds=180.0),
+    )
+
+    provider.get_tag_ref(REPOSITORY, "v1.0.0")
+    provider.upload_asset(
+        REPOSITORY, 41, "skret-cli.oci.tar", "application/x-tar", b"tarbytes"
+    )
+    provider.delete_release_asset(REPOSITORY, 777)
+
+    assert seen[0][0] == "GET"
+    assert seen[0][2] == 12.0
+    assert seen[1][0] == "POST"
+    assert seen[1][2] == 180.0
+    assert seen[2] == (
+        "DELETE",
+        f"{_API}/releases/assets/777",
+        12.0,
+        204,
+    )
+    with pytest.raises(ProviderError) as id_err:
+        provider.delete_release_asset(REPOSITORY, 0)
+    assert id_err.value.code == "asset id"
+
+
+def test_draft_starter_asset_with_expected_name_is_deleted_and_reuploaded(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(
+        tmp_path, assets=[("a.bin", b"alpha"), ("b.bin", b"beta")]
+    )
+    provider = FakeProvider()
+    provider.immutable_releases = True
+    provider.releases["v1.0.0"] = _release(
+        {
+            "tag_name": "v1.0.0",
+            "name": "v1.0.0",
+            "body": BODY.decode(),
+            "draft": True,
+            "prerelease": False,
+            "make_latest": "false",
+        },
+        release_id=41,
+    )
+    provider.assets["v1.0.0"] = [
+        {
+            "id": 901,
+            "name": "a.bin",
+            "state": "starter",
+            "size": 0,
+            "digest": None,
+            "content_type": "application/octet-stream",
+        },
+        {
+            "id": 902,
+            "name": "b.bin",
+            "state": "uploaded",
+            "size": 4,
+            "digest": "sha256:" + _sha(b"beta"),
+            "content_type": "application/octet-stream",
+        },
+    ]
+
+    result = publish_manifest(
+        manifest, workspace=tmp_path, provider=provider, repository=REPOSITORY
+    )
+
+    assert result["created"] is False
+    assert result["reused_count"] == 1
+    assert result["uploaded_count"] == 1
+    assert ("delete_release_asset", 901) in provider.calls
+    assert ("upload_asset", "a.bin") in provider.calls
+    assert provider.releases["v1.0.0"]["draft"] is False
+
+
+def test_foreign_starter_asset_on_draft_fails_closed(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(tmp_path, assets=[("a.bin", b"alpha")])
+    provider = FakeProvider()
+    provider.releases["v1.0.0"] = _release(
+        {
+            "tag_name": "v1.0.0",
+            "name": "v1.0.0",
+            "body": BODY.decode(),
+            "draft": True,
+            "prerelease": False,
+            "make_latest": "false",
+        },
+        release_id=41,
+    )
+    provider.assets["v1.0.0"] = [
+        {
+            "id": 999,
+            "name": "foreign.bin",
+            "state": "starter",
+            "size": 0,
+            "digest": None,
+            "content_type": "application/octet-stream",
+        }
+    ]
+
+    error = _publish_error(manifest, provider)
+
+    assert error.code == "foreign asset"
+    assert "delete_release_asset" not in _call_names(provider)
+    assert "upload_asset" not in _call_names(provider)
+
+
+def test_non_draft_and_post_read_starter_assets_fail_closed(
+    tmp_path: Path, github_env: pytest.MonkeyPatch
+) -> None:
+    manifest = _write_manifest(tmp_path, assets=[("a.bin", b"alpha")])
+    provider_published = FakeProvider()
+    _seed_release(provider_published, manifest)
+    provider_published.assets["v1.0.0"] = [
+        {
+            "id": 500,
+            "name": "a.bin",
+            "state": "starter",
+            "size": 0,
+            "digest": None,
+            "content_type": "application/octet-stream",
+        }
+    ]
+    error_pub = _publish_error(manifest, provider_published)
+    assert error_pub.code == "starter asset"
+    assert "delete_release_asset" not in _call_names(provider_published)
+
+    provider_post = FakeProvider()
+    provider_post.releases["v1.0.0"] = _release(
+        {
+            "tag_name": "v1.0.0",
+            "name": "v1.0.0",
+            "body": BODY.decode(),
+            "draft": True,
+            "prerelease": False,
+            "make_latest": "false",
+        },
+        release_id=41,
+    )
+    provider_post.assets["v1.0.0"] = []
+    original_list = provider_post.list_release_assets
+    list_count = 0
+
+    def list_turning_starter(
+        repository: str, release_id: int, *, page: int, per_page: int
+    ) -> list[dict[str, Any]]:
+        nonlocal list_count
+        list_count += 1
+        items = original_list(repository, release_id, page=page, per_page=per_page)
+        if list_count >= 2:
+            return [
+                {
+                    "id": 601,
+                    "name": "a.bin",
+                    "state": "starter",
+                    "size": 0,
+                    "digest": None,
+                    "content_type": "application/octet-stream",
+                }
+            ]
+        return items
+
+    provider_post.list_release_assets = list_turning_starter  # type: ignore[method-assign]
+    error_post = _publish_error(manifest, provider_post)
+    assert error_post.code == "starter asset"
+
+
+def test_starter_asset_validation_and_duplicates_fail_closed() -> None:
+    with pytest.raises(ProviderError) as direct_err:
+        publisher._asset_from_provider({"state": "starter", "name": "a.bin"})
+    assert direct_err.value.code == "starter asset"
+
+    with pytest.raises(ProviderError) as name_err:
+        publisher._starter_asset_from_provider(
+            {"id": 1, "name": "", "state": "starter"}
+        )
+    assert name_err.value.code == "asset response"
+
+    with pytest.raises(ProviderError) as id_err:
+        publisher._starter_asset_from_provider(
+            {"id": 0, "name": "a.bin", "state": "starter"}
+        )
+    assert id_err.value.code == "asset id"
+
+    provider_dup = FakeProvider()
+    provider_dup.assets["v1.0.0"] = [
+        {
+            "id": 10,
+            "name": "a.bin",
+            "state": "starter",
+            "size": 0,
+            "digest": None,
+            "content_type": "application/octet-stream",
+        },
+        {
+            "id": 11,
+            "name": "a.bin",
+            "state": "starter",
+            "size": 0,
+            "digest": None,
+            "content_type": "application/octet-stream",
+        },
+    ]
+    provider_dup.releases["v1.0.0"] = {"id": 41, "tag_name": "v1.0.0"}
+    with pytest.raises(ProviderError) as dup_err:
+        publisher._read_assets_and_starters(
+            provider_dup,
+            REPOSITORY,
+            41,
+            PublishLimits(),
+            allow_starters=True,
+        )
+    assert dup_err.value.code == "duplicate asset"
