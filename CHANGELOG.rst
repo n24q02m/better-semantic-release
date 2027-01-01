@@ -4,6 +4,29 @@
 CHANGELOG
 =========
 
+.. _changelog-v1.18.1-beta.1:
+
+v1.18.1-beta.1 (2027-01-01)
+===========================
+
+🪲 Bug Fixes
+------------
+
+* **deps**: Update google/osv-scanner-action action to v2.8.1 (`PR#356`_, `3df092c`_)
+
+* **deps**: Update non-major dependencies (`PR#357`_, `1904064`_)
+
+* **publisher**: Increase asset upload timeout and clean up draft starter assets (`PR#358`_,
+  `4f701d9`_)
+
+.. _1904064: https://github.com/n24q02m/better-semantic-release/commit/19040641fe7fe06359e11f7cf7b3b170cf591e50
+.. _3df092c: https://github.com/n24q02m/better-semantic-release/commit/3df092c025bce09c7dd5b5ec88b6b52a8d241b9f
+.. _4f701d9: https://github.com/n24q02m/better-semantic-release/commit/4f701d956d4c557180ed2d491be09a2eccf2cc34
+.. _PR#356: https://github.com/n24q02m/better-semantic-release/pull/356
+.. _PR#357: https://github.com/n24q02m/better-semantic-release/pull/357
+.. _PR#358: https://github.com/n24q02m/better-semantic-release/pull/358
+
+
 .. _changelog-v1.18.0:
 
 v1.18.0 (2026-12-28)
