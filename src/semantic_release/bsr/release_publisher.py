@@ -135,6 +135,7 @@ class PublishLimits:
     max_tag_depth: int = 32
     max_redirects: int = 3
     timeout_seconds: float = 20.0
+    upload_timeout_seconds: float = 120.0
 
     def __post_init__(self) -> None:
         if (
@@ -147,7 +148,7 @@ class PublishLimits:
             or self.max_redirects <= 0
         ):
             raise ValueError("publisher limits must be positive")
-        if self.timeout_seconds <= 0:
+        if self.timeout_seconds <= 0 or self.upload_timeout_seconds <= 0:
             raise ValueError("publisher timeout must be positive")
 
 
@@ -251,6 +252,8 @@ class GithubProvider(Protocol):
         content_type: str,
         data: bytes,
     ) -> Mapping[str, Any]: ...
+
+    def delete_release_asset(self, repository: str, asset_id: int) -> None: ...
 
     def get_latest_release(self, repository: str) -> Mapping[str, Any] | None: ...
 
@@ -967,6 +970,8 @@ def _assert_release(
 
 def _asset_from_provider(value: Any) -> tuple[str, int, str, str]:
     asset = _mapping(value, "asset response")
+    if asset.get("state") == "starter":
+        raise ProviderError("starter asset")
     name = asset.get("name")
     size = asset.get("size")
     digest = asset.get("digest")
@@ -989,13 +994,27 @@ def _asset_from_provider(value: Any) -> tuple[str, int, str, str]:
     return name, size, digest, content_type
 
 
-def _read_assets(
+def _starter_asset_from_provider(asset: Mapping[str, Any]) -> tuple[str, int]:
+    name = asset.get("name")
+    asset_id = asset.get("id")
+    if not isinstance(name, str) or not name or any(ord(char) < 0x20 for char in name):
+        raise ProviderError("asset response")
+    if type(asset_id) is not int or asset_id <= 0:
+        raise ProviderError("asset id")
+    return name, asset_id
+
+
+def _read_assets_and_starters(
     provider: GithubProvider,
     repository: str,
     release_id: int,
     limits: PublishLimits,
-) -> dict[str, tuple[int, str, str]]:
+    *,
+    allow_starters: bool = False,
+) -> tuple[dict[str, tuple[int, str, str]], list[tuple[str, int]]]:
     assets: dict[str, tuple[int, str, str]] = {}
+    starters: list[tuple[str, int]] = []
+    seen_starter_names: set[str] = set()
     for page in range(1, limits.max_pages + 1):
         page_value = _invoke(
             provider,
@@ -1012,13 +1031,54 @@ def _read_assets(
             raise ProviderError("asset page")
         page_items = list(page_value)
         for item in page_items:
+            if isinstance(item, Mapping) and item.get("state") == "starter":
+                if not allow_starters:
+                    raise ProviderError("starter asset")
+                starter_name, starter_id = _starter_asset_from_provider(item)
+                if starter_name in assets or starter_name in seen_starter_names:
+                    raise ProviderError("duplicate asset")
+                seen_starter_names.add(starter_name)
+                starters.append((starter_name, starter_id))
+                continue
             name, size, digest, content_type = _asset_from_provider(item)
-            if name in assets:
+            if name in assets or name in seen_starter_names:
                 raise ProviderError("duplicate asset")
             assets[name] = (size, digest, content_type)
         if len(page_items) < limits.asset_page_size:
-            return assets
+            return assets, starters
     raise ProviderError("asset pagination")
+
+
+def _read_assets(
+    provider: GithubProvider,
+    repository: str,
+    release_id: int,
+    limits: PublishLimits,
+) -> dict[str, tuple[int, str, str]]:
+    assets, _starters = _read_assets_and_starters(
+        provider, repository, release_id, limits, allow_starters=False
+    )
+    return assets
+
+
+def _delete_expected_starter_assets(
+    provider: GithubProvider,
+    repository: str,
+    starters: Sequence[tuple[str, int]],
+    assets: Sequence[AssetSpec],
+) -> None:
+    expected_names = {asset.name for asset in assets}
+    for name, asset_id in starters:
+        if name not in expected_names:
+            raise ProviderError("foreign asset")
+        _invoke(
+            provider,
+            "delete asset",
+            "delete_release_asset",
+            repository,
+            asset_id,
+            ambiguous_write=True,
+        )
 
 
 def _assert_asset_set(
@@ -1401,7 +1461,17 @@ def reconcile(
     )
     if not staging_draft or not manifest.release.make_latest:
         _latest_policy(provider, manifest.repository, manifest)
-    current = _read_assets(provider, manifest.repository, release_id, bounds)
+    current, starters = _read_assets_and_starters(
+        provider,
+        manifest.repository,
+        release_id,
+        bounds,
+        allow_starters=expected_draft,
+    )
+    if starters:
+        _delete_expected_starter_assets(
+            provider, manifest.repository, starters, manifest.assets
+        )
     _assert_asset_set(current, manifest.assets)
     reused_count = len(current)
     uploaded_count = _upload_missing_assets(
@@ -1805,7 +1875,12 @@ class HttpGithubProvider:
         dispatch_started = False
         try:
             dispatch_started = True
-            response = opener.open(request, timeout=self._limits.timeout_seconds)
+            request_timeout = (
+                self._limits.upload_timeout_seconds
+                if upload
+                else self._limits.timeout_seconds
+            )
+            response = opener.open(request, timeout=request_timeout)
             status_value = getattr(response, "status", None)
             status = int(
                 status_value if status_value is not None else response.getcode()
@@ -1844,6 +1919,8 @@ class HttpGithubProvider:
                 _close_response(response)
         if data is None:
             raise ProviderError("response body")
+        if status == 204 and 204 in expected_status and not data:
+            return None
         return _parse_request_response(data, operation, ambiguous_write=ambiguous_write)
 
     @staticmethod
@@ -1965,6 +2042,18 @@ class HttpGithubProvider:
             ambiguous_write=True,
         )
         return cast(Mapping[str, Any], value)
+
+    def delete_release_asset(self, repository: str, asset_id: int) -> None:
+        if type(asset_id) is not int or asset_id <= 0:
+            raise ProviderError("asset id")
+        path = self._repo_path(repository) + f"/releases/assets/{asset_id}"
+        self._request(
+            "delete asset",
+            "DELETE",
+            path,
+            expected_status={204},
+            not_found=True,
+        )
 
     def get_latest_release(self, repository: str) -> Mapping[str, Any] | None:
         path = self._repo_path(repository) + "/releases/latest"
