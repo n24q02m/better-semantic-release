@@ -85,8 +85,9 @@ jobs:
     name: Release
     needs: [inspect]
     if: >-
+      !failure() && !cancelled() &&
       inputs.operation == 'release' &&
-      (inputs.parent_run_id != '' || needs.inspect.outputs.refresh != 'true')
+      (inputs.parent_run_id != '' || (needs.inspect.result == 'success' && needs.inspect.outputs.refresh != 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -1086,7 +1087,7 @@ jobs:
   # ============================================================================
   inspect:
     name: Verify registry freshness
-    if: github.event_name == 'workflow_dispatch' && inputs.operation != 'upstream-sync'
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'release' && inputs.parent_run_id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

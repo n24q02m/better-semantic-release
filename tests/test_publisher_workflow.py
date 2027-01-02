@@ -57,7 +57,7 @@ def test_manual_cd_operations_are_mutually_exclusive_and_gated() -> None:
 
     assert (
         document["jobs"]["release"]["if"]
-        == "inputs.operation == 'release' && (inputs.parent_run_id != '' || needs.inspect.outputs.refresh != 'true')"
+        == "!failure() && !cancelled() && inputs.operation == 'release' && (inputs.parent_run_id != '' || (needs.inspect.result == 'success' && needs.inspect.outputs.refresh != 'true'))"
     )
     image = document["jobs"]["publisher-image"]
     assert image["if"] == (
@@ -96,7 +96,7 @@ def test_release_route_has_no_image_permissions_or_image_steps() -> None:
     release = document["jobs"]["release"]
     assert (
         release["if"]
-        == "inputs.operation == 'release' && (inputs.parent_run_id != '' || needs.inspect.outputs.refresh != 'true')"
+        == "!failure() && !cancelled() && inputs.operation == 'release' && (inputs.parent_run_id != '' || (needs.inspect.result == 'success' && needs.inspect.outputs.refresh != 'true'))"
     )
     assert release["permissions"] == {"contents": "write", "id-token": "write"}
     assert "packages" not in release.get("permissions", {})
